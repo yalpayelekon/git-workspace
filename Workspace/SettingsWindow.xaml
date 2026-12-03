@@ -148,7 +148,7 @@
       <TabItem Header="Layout">
         <StackPanel Margin="12">
           <TextBlock TextWrapping="Wrap"
-                     Text="Window size, sidebar width, panel height, and sidebar/panel visibility are saved automatically when you close the app (same as before for size; visibility is included)."/>
+                     Text="Window size, sidebar width, panel height, sidebar visibility, bottom panel visibility, and status bar visibility are saved automatically to layout.json when you close the app or switch repositories (Ctrl+B / Ctrl+J toggles are restored next launch)."/>
         </StackPanel>
       </TabItem>
     </TabControl>

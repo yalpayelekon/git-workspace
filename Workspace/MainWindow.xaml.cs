@@ -1397,16 +1397,7 @@ public partial class MainWindow : Window
         analysisCancellation?.Cancel();
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }
         documentLspDebounce.Clear();
-        try
-        {
-            if (rememberLayout)
-            {
-                if (panelVisible) panelHeight = PanelRow.ActualHeight;
-                if (sidebarVisible) sidebarWidth = SidebarColumn.ActualWidth;
-                AppPaths.EnsureRoot();
-                File.WriteAllText(settingsPath, JsonSerializer.Serialize(new Layout(Width, Height, panelHeight, sidebarWidth, true, sidebarVisible, true)));
-            }
-        }
+        try { SaveLayoutState(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         try
         {
@@ -1601,10 +1592,23 @@ public partial class MainWindow : Window
             if (settings == null) return;
             Width = Math.Clamp(settings.Width, 980, 3000); Height = Math.Clamp(settings.Height, 640, 2000);
             panelHeight = Math.Clamp(settings.PanelHeight, 100, 600); sidebarWidth = Math.Clamp(settings.SidebarWidth, 220, 700);
-            SidebarColumn.Width = new(sidebarWidth); SetSidebar(settings.Sidebar);
-            SetPanel(true); StatusBar.Visibility = Visibility.Visible;
+            SidebarColumn.Width = new(sidebarWidth);
+            SetSidebar(settings.Sidebar);
+            SetPanel(settings.Panel);
+            StatusBar.Visibility = settings.Status ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
+    }
+
+    private void SaveLayoutState()
+    {
+        if (!rememberLayout) return;
+        if (panelVisible) panelHeight = Math.Max(100, PanelRow.ActualHeight);
+        if (sidebarVisible) sidebarWidth = Math.Max(220, SidebarColumn.ActualWidth);
+        AppPaths.EnsureRoot();
+        File.WriteAllText(settingsPath, JsonSerializer.Serialize(new Layout(
+            Width, Height, panelHeight, sidebarWidth, panelVisible, sidebarVisible,
+            StatusBar.Visibility == Visibility.Visible)));
     }
     private async void CloseWindow(object? sender, CancelEventArgs e)
     {
@@ -1629,16 +1633,7 @@ public partial class MainWindow : Window
         AppSettings.Changed -= OnAppSettingsChanged;
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }
         documentLspDebounce.Clear();
-        try
-        {
-            if (rememberLayout)
-            {
-                if (panelVisible) panelHeight = PanelRow.ActualHeight;
-                if (sidebarVisible) sidebarWidth = SidebarColumn.ActualWidth;
-                AppPaths.EnsureRoot();
-                File.WriteAllText(settingsPath, JsonSerializer.Serialize(new Layout(Width, Height, panelHeight, sidebarWidth, true, sidebarVisible, true)));
-            }
-        }
+        try { SaveLayoutState(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         try
         {
