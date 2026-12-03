@@ -12,6 +12,40 @@ public partial class MainWindow
     private readonly Func<SearchRequest, CancellationToken, Task<SearchResult>> runSearch;
     private CancellationTokenSource? searchCancellation;
     private int searchGeneration;
+    private bool suppressSearchPersist;
+
+    private void LoadSearchOptionsFromSettings()
+    {
+        var settings = AppSettings.Current;
+        if (!settings.RememberSearchOptions) return;
+        suppressSearchPersist = true;
+        try
+        {
+            SearchMatchCase.IsChecked = settings.SearchMatchCase;
+            SearchWholeWord.IsChecked = settings.SearchWholeWord;
+            SearchUseRegex.IsChecked = settings.SearchUseRegex;
+            SearchInclude.Text = settings.SearchInclude ?? "";
+            SearchExclude.Text = settings.SearchExclude ?? "";
+        }
+        finally { suppressSearchPersist = false; }
+    }
+
+    private void PersistSearchOptions()
+    {
+        if (suppressSearchPersist || closing || disposed) return;
+        var settings = AppSettings.Current.Clone();
+        if (!settings.RememberSearchOptions) return;
+        settings.SearchMatchCase = SearchMatchCase.IsChecked == true;
+        settings.SearchWholeWord = SearchWholeWord.IsChecked == true;
+        settings.SearchUseRegex = SearchUseRegex.IsChecked == true;
+        settings.SearchInclude = SearchInclude.Text ?? "";
+        settings.SearchExclude = SearchExclude.Text ?? "";
+        try { AppSettings.Save(settings); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log("Could not save search options: " + ex.Message);
+        }
+    }
 
     private void ShowSearch()
     {
@@ -25,7 +59,11 @@ public partial class MainWindow
         }, DispatcherPriority.Input);
     }
 
-    private void SearchOptionChanged(object sender, RoutedEventArgs e) => ScheduleSearch();
+    private void SearchOptionChanged(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, SearchQuery)) PersistSearchOptions();
+        ScheduleSearch();
+    }
 
     private void SearchQueryKeyDown(object sender, KeyEventArgs e)
     {

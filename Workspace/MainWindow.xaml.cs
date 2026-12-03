@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         LabelSearchField(SearchQuery, SearchQueryLabel);
         LabelSearchField(SearchInclude, SearchIncludeLabel);
         LabelSearchField(SearchExclude, SearchExcludeLabel);
+        LoadSearchOptionsFromSettings();
         HistoryList.IsVisibleChanged += (_, _) => UpdateCommitFilesPanel();
         Title = $"{Path.GetFileName(root)} - {AppInfo.ProductName}";
         if (rememberLayout)
@@ -1294,6 +1295,7 @@ public partial class MainWindow : Window
         ApplyEditorSettingsToOpenDocuments();
         terminal?.ApplySettings();
         ConfigureAutoFetch();
+        LoadSearchOptionsFromSettings();
         if (historyCount < AppSettings.Current.HistoryDepth)
             historyCount = AppSettings.Current.HistoryDepth;
         var fingerprint = ToolPathFingerprint(AppSettings.Current);
