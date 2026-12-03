@@ -1254,6 +1254,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (closing || disposed) return;
+        var dialog = new SettingsWindow(AppSettings.Current) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        try { AppSettings.Save(dialog.Result); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not save settings: " + ex.Message, AppInfo.ProductName);
+        }
+    }
+
     private async void OpenRepositoryClick(object sender, RoutedEventArgs e)
     {
         if (closing || disposed) return;

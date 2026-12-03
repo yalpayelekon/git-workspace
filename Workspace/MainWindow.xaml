@@ -5,6 +5,7 @@
         <MenuItem Header="Open Repository..." Click="OpenRepositoryClick"/>
         <MenuItem x:Name="RecentReposMenu" Header="Recent Repositories" SubmenuOpened="RecentReposMenuOpening"/>
       </MenuItem>
+      <MenuItem Header="_Settings" Click="SettingsClick"/>
     </Menu>
     <StatusBar x:Name="StatusBar" DockPanel.Dock="Bottom" Background="#0C4A6E" Foreground="White"><TextBlock x:Name="StatusText" Text="Loading repository..."/></StatusBar>
     <Grid>

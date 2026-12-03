@@ -17,6 +17,7 @@ public static class AppPaths
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppInfo.ProductName);
 
     public static string LayoutFile => Path.Combine(RootDirectory, "layout.json");
+    public static string SettingsFile => Path.Combine(RootDirectory, "settings.json");
     public static string RecentReposFile => Path.Combine(RootDirectory, "recent-repos.json");
     public static string WebView2UserData => Path.Combine(RootDirectory, "WebView2");
     public static string GitLockRecoveryDirectory => Path.Combine(RootDirectory, "recovered-git-locks");

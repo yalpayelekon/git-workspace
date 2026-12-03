@@ -82,6 +82,10 @@ Use **File → Open Repository…** to switch checkouts while running.
 - **Terminal** — interactive PowerShell via ConPTY; WebView2 + xterm.js loads
   on first open.
 
+Use **Settings** (next to File) for editor, appearance, Git, terminal, language
+server paths, and search preferences. Values are stored in
+`%LOCALAPPDATA%/GitWorkspace/settings.json`.
+
 Git lock recovery backups live under
 `%LOCALAPPDATA%/GitWorkspace/recovered-git-locks/`. Window layout and recent
 repos are stored under `%LOCALAPPDATA%/GitWorkspace/`.
