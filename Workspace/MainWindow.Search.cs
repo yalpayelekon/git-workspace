@@ -33,15 +33,25 @@ public partial class MainWindow
     private void PersistSearchOptions()
     {
         if (suppressSearchPersist || closing || disposed) return;
-        var settings = AppSettings.Current.Clone();
-        if (!settings.RememberSearchOptions) return;
-        settings.SearchMatchCase = SearchMatchCase.IsChecked == true;
-        settings.SearchWholeWord = SearchWholeWord.IsChecked == true;
-        settings.SearchUseRegex = SearchUseRegex.IsChecked == true;
-        settings.SearchInclude = SearchInclude.Text ?? "";
-        settings.SearchExclude = SearchExclude.Text ?? "";
-        try { AppSettings.Save(settings); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        if (!AppSettings.Current.RememberSearchOptions) return;
+        var matchCase = SearchMatchCase.IsChecked == true;
+        var wholeWord = SearchWholeWord.IsChecked == true;
+        var useRegex = SearchUseRegex.IsChecked == true;
+        var include = SearchInclude.Text ?? "";
+        var exclude = SearchExclude.Text ?? "";
+        try
+        {
+            AppSettings.Update(settings =>
+            {
+                if (!settings.RememberSearchOptions) return;
+                settings.SearchMatchCase = matchCase;
+                settings.SearchWholeWord = wholeWord;
+                settings.SearchUseRegex = useRegex;
+                settings.SearchInclude = include;
+                settings.SearchExclude = exclude;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             Log("Could not save search options: " + ex.Message);
         }

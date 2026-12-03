@@ -238,7 +238,17 @@ public sealed class LspProcessHost : IAsyncDisposable
     {
         var configured = Processes.Resolve(AppSettings.Current.DartPath, "dart.exe", "dart");
         if (configured != null) return configured;
-        foreach (var flutter in new[] { FindFlutter() }.Where(f => f != null && File.Exists(f)))
+        var flutters = new List<string?>
+        {
+            Processes.Resolve(AppSettings.Current.FlutterPath, "flutter.bat", "flutter"),
+            Processes.Find("flutter"),
+            Processes.Find("flutter.bat"),
+            @"C:\src\flutter\bin\flutter.bat",
+            @"C:\flutter\bin\flutter.bat"
+        };
+        foreach (var flutter in flutters
+                     .Where(f => f != null && File.Exists(f))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var candidate = Path.Combine(Path.GetDirectoryName(flutter)!, "cache", "dart-sdk", "bin", "dart.exe");
             if (File.Exists(candidate)) return candidate;

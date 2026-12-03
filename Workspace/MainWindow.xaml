@@ -41,11 +41,11 @@
                   <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                     <Style.Triggers>
                       <DataTrigger Binding="{Binding HasItems, ElementName=StagedList}" Value="True">
-                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                         <Setter Property="FontWeight" Value="SemiBold"/>
                       </DataTrigger>
                       <DataTrigger Binding="{Binding HasItems, ElementName=ChangesList}" Value="True">
-                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                         <Setter Property="FontWeight" Value="SemiBold"/>
                       </DataTrigger>
                     </Style.Triggers>
@@ -53,9 +53,9 @@
                 </TextBlock.Style>
               </TextBlock>
               <Border x:Name="SourceControlBadge" Width="28" Height="16" Margin="4,0,0,0" CornerRadius="8"
-                      Background="{StaticResource InactiveSelectedBrush}" VerticalAlignment="Center" Visibility="Hidden">
+                      Background="{DynamicResource InactiveSelectedBrush}" VerticalAlignment="Center" Visibility="Hidden">
                 <TextBlock x:Name="SourceControlBadgeText" FontSize="11" FontWeight="SemiBold"
-                           Foreground="{StaticResource ActivityBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                           Foreground="{DynamicResource ActivityBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               </Border>
             </StackPanel>
           </TabItem.Header>
@@ -73,8 +73,8 @@
                 <Button Content="Unstage selected" DockPanel.Dock="Right" Click="UnstageClick"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
                   <TextBlock x:Name="StagedTitle" Text="Staged changes" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="StagedAddedTotal" Foreground="{StaticResource DiffAddedBrush}" Margin="10,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
-                  <TextBlock x:Name="StagedDeletedTotal" Foreground="{StaticResource DiffDeletedBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                  <TextBlock x:Name="StagedAddedTotal" Foreground="{DynamicResource DiffAddedBrush}" Margin="10,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                  <TextBlock x:Name="StagedDeletedTotal" Foreground="{DynamicResource DiffDeletedBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
                 </StackPanel>
               </DockPanel>
               <DataGrid x:Name="StagedList" Grid.Row="1" SelectionMode="Extended" SelectionChanged="StatusSelection" PreviewMouseRightButtonDown="StatusListRightClick" ContextMenuOpening="StagedMenuOpening" ToolTip="Ctrl+click toggles files; Shift+click selects a range. Right-click for file actions.">
@@ -102,8 +102,8 @@
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                          <TextBlock Text="{Binding AddedText}" Foreground="{StaticResource DiffAddedBrush}" Margin="0,0,6,0"/>
-                          <TextBlock Text="{Binding DeletedText}" Foreground="{StaticResource DiffDeletedBrush}"/>
+                          <TextBlock Text="{Binding AddedText}" Foreground="{DynamicResource DiffAddedBrush}" Margin="0,0,6,0"/>
+                          <TextBlock Text="{Binding DeletedText}" Foreground="{DynamicResource DiffDeletedBrush}"/>
                         </StackPanel>
                       </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
@@ -118,8 +118,8 @@
                   <Button Content="Stage selected" DockPanel.Dock="Right" Click="StageClick"/>
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
                     <TextBlock x:Name="ChangesTitle" Text="Changes" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="ChangesAddedTotal" Foreground="{StaticResource DiffAddedBrush}" Margin="10,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
-                    <TextBlock x:Name="ChangesDeletedTotal" Foreground="{StaticResource DiffDeletedBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ChangesAddedTotal" Foreground="{DynamicResource DiffAddedBrush}" Margin="10,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ChangesDeletedTotal" Foreground="{DynamicResource DiffDeletedBrush}" VerticalAlignment="Center" Visibility="Collapsed"/>
                   </StackPanel>
                 </DockPanel>
                 <DataGrid x:Name="ChangesList" Grid.Row="1" SelectionMode="Extended" SelectionChanged="StatusSelection" PreviewMouseRightButtonDown="StatusListRightClick" ContextMenuOpening="ChangesMenuOpening" ToolTip="Ctrl+click toggles files; Shift+click selects a range. Right-click for file actions.">
@@ -148,8 +148,8 @@
                       <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <TextBlock Text="{Binding AddedText}" Foreground="{StaticResource DiffAddedBrush}" Margin="0,0,6,0"/>
-                            <TextBlock Text="{Binding DeletedText}" Foreground="{StaticResource DiffDeletedBrush}"/>
+                            <TextBlock Text="{Binding AddedText}" Foreground="{DynamicResource DiffAddedBrush}" Margin="0,0,6,0"/>
+                            <TextBlock Text="{Binding DeletedText}" Foreground="{DynamicResource DiffDeletedBrush}"/>
                           </StackPanel>
                         </DataTemplate>
                       </DataGridTemplateColumn.CellTemplate>
@@ -191,26 +191,26 @@
               <TextBlock x:Name="SearchQueryLabel" Text="Search repository" Margin="0,0,0,4"/>
               <Grid Margin="0,0,0,8">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBox x:Name="SearchQuery" Style="{StaticResource SearchTextBoxStyle}" Margin="0,0,6,0"
+                <TextBox x:Name="SearchQuery" Style="{DynamicResource SearchTextBoxStyle}" Margin="0,0,6,0"
                          ToolTip="Type to search or press Enter to run immediately."
                          TextChanged="SearchOptionChanged" KeyDown="SearchQueryKeyDown"/>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                  <ToggleButton x:Name="SearchMatchCase" Style="{StaticResource SearchToggleStyle}" Content="Aa" Margin="0,0,4,0"
+                  <ToggleButton x:Name="SearchMatchCase" Style="{DynamicResource SearchToggleStyle}" Content="Aa" Margin="0,0,4,0"
                                 AutomationProperties.Name="Match Case" ToolTip="Match Case" Click="SearchOptionChanged"/>
-                  <ToggleButton x:Name="SearchWholeWord" Style="{StaticResource SearchToggleStyle}" Content="ab" Margin="0,0,4,0"
+                  <ToggleButton x:Name="SearchWholeWord" Style="{DynamicResource SearchToggleStyle}" Content="ab" Margin="0,0,4,0"
                                 AutomationProperties.Name="Match Whole Word" ToolTip="Match Whole Word" Click="SearchOptionChanged"/>
-                  <ToggleButton x:Name="SearchUseRegex" Style="{StaticResource SearchToggleStyle}" Content=".*"
+                  <ToggleButton x:Name="SearchUseRegex" Style="{DynamicResource SearchToggleStyle}" Content=".*"
                                 AutomationProperties.Name="Use Regular Expression" ToolTip="Use Regular Expression" Click="SearchOptionChanged"/>
                 </StackPanel>
               </Grid>
               <TextBlock x:Name="SearchIncludeLabel" Text="Files to include" Margin="0,0,0,4"/>
-              <TextBox x:Name="SearchInclude" Style="{StaticResource SearchTextBoxStyle}" Margin="0,0,0,8"
+              <TextBox x:Name="SearchInclude" Style="{DynamicResource SearchTextBoxStyle}" Margin="0,0,0,8"
                        ToolTip="Comma-separated globs, such as *.dart, *.cs" TextChanged="SearchOptionChanged"/>
               <TextBlock x:Name="SearchExcludeLabel" Text="Files to exclude" Margin="0,0,0,4"/>
-              <TextBox x:Name="SearchExclude" Style="{StaticResource SearchTextBoxStyle}" Margin="0,0,0,8"
+              <TextBox x:Name="SearchExclude" Style="{DynamicResource SearchTextBoxStyle}" Margin="0,0,0,8"
                        ToolTip="Comma-separated globs, such as *.g.dart, build/**" TextChanged="SearchOptionChanged"/>
               <TextBlock x:Name="SearchStatus" Text="Type to search across the repository." Margin="0,0,0,6"
-                         TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+                         TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
             </StackPanel>
             <TreeView x:Name="SearchResults" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling"
                       SelectedItemChanged="SearchResultSelected" MouseDoubleClick="SearchResultActivated"/>

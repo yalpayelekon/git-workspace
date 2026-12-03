@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private int historyCount, refreshGeneration, historyGeneration, detailGeneration;
     private bool gitBusy, refreshing, closing, disposed, sidebarVisible = true, panelVisible = true, historyCollapsed, changesCollapsed;
     private DispatcherTimer? autoFetchTimer;
+    private CancellationTokenSource? autoFetchRun;
     private string toolPathFingerprint = ToolPathFingerprint(AppSettings.Current);
     private double panelHeight = 240, sidebarWidth = 400;
     private double historyRestoreRatio = 1 / 0.9;
@@ -1277,7 +1278,7 @@ public partial class MainWindow : Window
         var dialog = new SettingsWindow(AppSettings.Current) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         try { AppSettings.Save(dialog.Result); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             MessageBox.Show(this, "Could not save settings: " + ex.Message, AppInfo.ProductName);
         }
@@ -1317,6 +1318,7 @@ public partial class MainWindow : Window
         var settings = AppSettings.Current;
         if (!settings.AutoFetch)
         {
+            CancelAutoFetchRun();
             autoFetchTimer = null;
             return;
         }
@@ -1327,16 +1329,58 @@ public partial class MainWindow : Window
         autoFetchTimer.Start();
     }
 
+    private void CancelAutoFetchRun()
+    {
+        try { autoFetchRun?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        autoFetchRun?.Dispose();
+        autoFetchRun = null;
+    }
+
+    private void DetachWorkspaceListeners()
+    {
+        if (autoFetchTimer != null)
+        {
+            autoFetchTimer.Stop();
+            autoFetchTimer.Tick -= AutoFetchTick;
+            autoFetchTimer = null;
+        }
+        CancelAutoFetchRun();
+        AppSettings.Changed -= OnAppSettingsChanged;
+    }
+
     private async void AutoFetchTick(object? sender, EventArgs e)
     {
         if (disposed || closing || gitBusy || refreshing || !IsLoaded) return;
+        CancelAutoFetchRun();
+        var run = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        autoFetchRun = run;
         try
         {
-            await GitActionAsync("Fetch", () => git.RunAsync(["fetch", "--all", "--prune"], lifetime.Token));
+            StatusText.Text = "Auto-fetch...";
+            var result = await git.RunAsync(["fetch", "--all", "--prune"], run.Token);
+            if (disposed || closing || run.IsCancellationRequested) return;
+            Log($"Auto-fetch (exit {result.ExitCode})\n" + result.Display, result.ExitCode != 0);
+            if (result.ExitCode == 0 && !gitBusy && !refreshing)
+                await RefreshRepositoryAsync(reloadHistory: false);
+            if (!disposed && !closing)
+                StatusText.Text = result.ExitCode == 0
+                    ? "Auto-fetch completed. | " + BranchText.Text
+                    : "Auto-fetch failed. See Output.";
         }
+        catch (OperationCanceledException) when (run.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (!disposed) Log("Auto-fetch failed: " + ex.Message);
+            if (!disposed && !closing) Log("Auto-fetch failed: " + ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(autoFetchRun, run))
+            {
+                autoFetchRun.Dispose();
+                autoFetchRun = null;
+            }
+            else run.Dispose();
         }
     }
 
@@ -1384,6 +1428,9 @@ public partial class MainWindow : Window
             if (!await TryCloseDocumentTabAsync(document.Tab)) return;
         }
 
+        try { SaveLayoutState(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
         MainWindow next;
         try { next = new MainWindow(path, rememberLayout); }
         catch (Exception ex)
@@ -1395,10 +1442,9 @@ public partial class MainWindow : Window
         closing = true;
         lifetime.Cancel();
         analysisCancellation?.Cancel();
+        DetachWorkspaceListeners();
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }
         documentLspDebounce.Clear();
-        try { SaveLayoutState(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         try
         {
             var dispose = languages.DisposeAsync().AsTask();
@@ -1424,9 +1470,9 @@ public partial class MainWindow : Window
         await Guard(() => OpenFileAsync(Path.GetRelativePath(root, problem.File).Replace('\\', '/'), false, problem.Line, problem.Column));
     }
 
-    private void SetPanel(bool visible)
+    private void SetPanel(bool visible, bool rememberSize = true)
     {
-        if (!visible && panelVisible) panelHeight = Math.Max(100, PanelRow.ActualHeight);
+        if (rememberSize && !visible && panelVisible) panelHeight = Math.Max(100, PanelRow.ActualHeight);
         panelVisible = visible;
         BottomPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         PanelRow.MinHeight = visible ? 100 : 0; PanelRow.Height = new(visible ? panelHeight : 0);
@@ -1461,9 +1507,9 @@ public partial class MainWindow : Window
             terminal.FocusTerminal();
         }, DispatcherPriority.Input);
     }
-    private void SetSidebar(bool visible)
+    private void SetSidebar(bool visible, bool rememberSize = true)
     {
-        if (!visible && sidebarVisible) sidebarWidth = Math.Max(220, SidebarColumn.ActualWidth);
+        if (rememberSize && !visible && sidebarVisible) sidebarWidth = Math.Max(220, SidebarColumn.ActualWidth);
         sidebarVisible = visible;
         Sidebar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         SidebarColumn.MinWidth = visible ? 220 : 0; SidebarColumn.Width = new(visible ? sidebarWidth : 0);
@@ -1593,8 +1639,8 @@ public partial class MainWindow : Window
             Width = Math.Clamp(settings.Width, 980, 3000); Height = Math.Clamp(settings.Height, 640, 2000);
             panelHeight = Math.Clamp(settings.PanelHeight, 100, 600); sidebarWidth = Math.Clamp(settings.SidebarWidth, 220, 700);
             SidebarColumn.Width = new(sidebarWidth);
-            SetSidebar(settings.Sidebar);
-            SetPanel(settings.Panel);
+            SetSidebar(settings.Sidebar, rememberSize: false);
+            SetPanel(settings.Panel, rememberSize: false);
             StatusBar.Visibility = settings.Status ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
@@ -1624,13 +1670,7 @@ public partial class MainWindow : Window
         }
         if (terminal?.SessionCount > 0 && MessageBox.Show(this, "Close PowerShell sessions and their child processes?", "Close workspace", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         closing = true; lifetime.Cancel(); analysisCancellation?.Cancel();
-        if (autoFetchTimer != null)
-        {
-            autoFetchTimer.Stop();
-            autoFetchTimer.Tick -= AutoFetchTick;
-            autoFetchTimer = null;
-        }
-        AppSettings.Changed -= OnAppSettingsChanged;
+        DetachWorkspaceListeners();
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }
         documentLspDebounce.Clear();
         try { SaveLayoutState(); }

@@ -21,8 +21,22 @@ public sealed class RevisionDiffView : Grid
 
     public void ApplyEditorSettings(AppSettings? settings = null)
     {
+        settings ??= AppSettings.Current;
         DocumentView.ApplyEditorSettings(Before, settings);
         DocumentView.ApplyEditorSettings(After, settings);
+        // Aligned diffs keep AvalonEdit's built-in gutter off; the custom Numbers margin follows Settings.
+        Before.ShowLineNumbers = false;
+        After.ShowLineNumbers = false;
+        SetCustomLineNumbersVisible(settings.ShowLineNumbers);
+    }
+
+    private void SetCustomLineNumbersVisible(bool visible)
+    {
+        foreach (var editor in new[] { Before, After })
+        {
+            foreach (var margin in editor.TextArea.LeftMargins.OfType<Numbers>())
+                margin.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     public RevisionDiffView(CommitFile file, RevisionDiff diff)
@@ -163,7 +177,11 @@ public sealed class RevisionDiffView : Grid
         if (!preview.IsText || Rows.Count == 0) { editor.Text = preview.Text; return; }
         editor.Text = string.Join('\n', Rows.Select(r => old ? r.OldText : r.NewText));
         editor.ShowLineNumbers = false;
-        editor.TextArea.LeftMargins.Insert(0, new Numbers(Rows, old));
+        var numbers = new Numbers(Rows, old)
+        {
+            Visibility = AppSettings.Current.ShowLineNumbers ? Visibility.Visible : Visibility.Collapsed
+        };
+        editor.TextArea.LeftMargins.Insert(0, numbers);
         editor.TextArea.TextView.BackgroundRenderers.Add(new Shading(Rows, old));
     }
     private sealed class Shading(IReadOnlyList<DiffLine> rows, bool old) : IBackgroundRenderer

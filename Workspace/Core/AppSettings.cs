@@ -15,9 +15,13 @@ public sealed class AppSettings
         AllowTrailingCommas = true,
     };
 
-    private static AppSettings current = Load();
+    private static readonly object Gate = new();
+    private static AppSettings current = LoadUnlocked();
 
-    public static AppSettings Current => current;
+    public static AppSettings Current
+    {
+        get { lock (Gate) return current; }
+    }
 
     public static event Action? Changed;
 
@@ -91,6 +95,37 @@ public sealed class AppSettings
 
     public static AppSettings Load()
     {
+        lock (Gate) return LoadUnlocked();
+    }
+
+    /// <summary>Load the latest file, apply <paramref name="mutate"/>, and write back under a process-wide lock.</summary>
+    public static void Update(Action<AppSettings> mutate)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        lock (Gate)
+        {
+            var settings = LoadUnlocked();
+            mutate(settings);
+            WriteUnlocked(settings);
+        }
+        Changed?.Invoke();
+    }
+
+    public static void Save(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        lock (Gate) WriteUnlocked(settings);
+        Changed?.Invoke();
+    }
+
+    public static void Reload()
+    {
+        lock (Gate) current = LoadUnlocked();
+        Changed?.Invoke();
+    }
+
+    private static AppSettings LoadUnlocked()
+    {
         try
         {
             if (!File.Exists(AppPaths.SettingsFile)) return new AppSettings();
@@ -105,19 +140,12 @@ public sealed class AppSettings
         }
     }
 
-    public static void Save(AppSettings settings)
+    private static void WriteUnlocked(AppSettings settings)
     {
         settings.Normalize();
         AppPaths.EnsureRoot();
         File.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(settings, JsonOptions));
         current = settings.Clone();
-        Changed?.Invoke();
-    }
-
-    public static void Reload()
-    {
-        current = Load();
-        Changed?.Invoke();
     }
 
     public static string? OverrideOrNull(string path) =>

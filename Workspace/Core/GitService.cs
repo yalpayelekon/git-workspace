@@ -46,7 +46,10 @@ public sealed class GitService(string root)
     private readonly SemaphoreSlim commandGate = new(1, 1);
     public event Action<string>? Log;
 
-    public async Task<CommandResult> RunAsync(IEnumerable<string> arguments, CancellationToken cancellation = default, int maximum = 2 * 1024 * 1024)
+    public Task<CommandResult> RunAsync(IEnumerable<string> arguments, CancellationToken cancellation = default) =>
+        RunAsync(arguments, cancellation, Files.PreviewLimit);
+
+    public async Task<CommandResult> RunAsync(IEnumerable<string> arguments, CancellationToken cancellation, int maximum)
     {
         var args = arguments.ToArray();
         await commandGate.WaitAsync(cancellation);

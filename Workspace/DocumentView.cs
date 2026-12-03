@@ -190,7 +190,6 @@ public sealed class DocumentView : TabControl
         editor.WordWrap = settings.WordWrap;
         editor.ShowLineNumbers = settings.ShowLineNumbers;
         editor.Options.IndentationSize = settings.TabWidth;
-        editor.Options.ConvertTabsToSpaces = true;
         var light = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
         editor.Background = new SolidColorBrush(light ? Color.FromRgb(255, 255, 255) : Color.FromRgb(30, 30, 30));
         editor.Foreground = new SolidColorBrush(light ? Color.FromRgb(30, 30, 30) : Color.FromRgb(212, 212, 212));

@@ -26,9 +26,10 @@ public partial class SettingsWindow : Window
             .Select(f => f.Source)
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        if (!string.IsNullOrWhiteSpace(draft.FontFamily) &&
+            !families.Contains(draft.FontFamily, StringComparer.OrdinalIgnoreCase))
+            families.Insert(0, draft.FontFamily);
         FontFamilyBox.ItemsSource = families;
-        if (!families.Contains(draft.FontFamily, StringComparer.OrdinalIgnoreCase))
-            FontFamilyBox.Items.Insert(0, draft.FontFamily);
     }
 
     private void LoadDraft()
@@ -189,11 +190,19 @@ public partial class SettingsWindow : Window
         if (dialog.ShowDialog(this) == true) box.Text = dialog.FileName;
     }
 
-    private static bool TryParseDouble(string text, out double value) =>
-        double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.CurrentCulture, out value)
-        || double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out value);
+    private static bool TryParseDouble(string text, out double value)
+    {
+        var parsed = double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.CurrentCulture, out value)
+            || double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out value);
+        if (!parsed || !double.IsFinite(value))
+        {
+            value = 0;
+            return false;
+        }
+        return true;
+    }
 
     private static bool TryParseInt(string text, out int value) =>
         int.TryParse(text.Trim(), System.Globalization.NumberStyles.Integer,
