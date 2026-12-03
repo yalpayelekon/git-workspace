@@ -16,6 +16,19 @@ public partial class SettingsWindow : Window
         draft = (settings ?? AppSettings.Current).Clone();
         PopulateFonts();
         LoadDraft();
+        FontFamilyBox.DropDownClosed += (_, _) => ClearComboTextSelection(FontFamilyBox);
+        ThemeBox.DropDownClosed += (_, _) => ClearComboTextSelection(ThemeBox);
+    }
+
+    private static void ClearComboTextSelection(System.Windows.Controls.ComboBox combo)
+    {
+        combo.Dispatcher.BeginInvoke(() =>
+        {
+            var editable = combo.Template?.FindName("PART_EditableTextBox", combo) as System.Windows.Controls.TextBox;
+            if (editable == null) return;
+            editable.CaretIndex = editable.Text?.Length ?? 0;
+            editable.SelectionLength = 0;
+        }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
     public AppSettings Result => draft;
