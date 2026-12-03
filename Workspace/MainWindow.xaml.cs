@@ -1276,6 +1276,7 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(OnAppSettingsChanged);
             return;
         }
+        ThemeService.ApplyFromSettings();
         ApplyEditorSettingsToOpenDocuments();
     }
 

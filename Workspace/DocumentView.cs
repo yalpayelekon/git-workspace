@@ -153,9 +153,6 @@ public sealed class DocumentView : TabControl
         {
             Text = "",
             IsReadOnly = true,
-            Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
-            Foreground = new SolidColorBrush(Color.FromRgb(212, 212, 212)),
-            LineNumbersForeground = new SolidColorBrush(Color.FromRgb(176, 176, 176)),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new(8)
@@ -170,9 +167,6 @@ public sealed class DocumentView : TabControl
         {
             Text = text.Replace("\r\n", "\n"),
             IsReadOnly = true,
-            Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
-            Foreground = new SolidColorBrush(Color.FromRgb(212, 212, 212)),
-            LineNumbersForeground = new SolidColorBrush(Color.FromRgb(176, 176, 176)),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new(8)
@@ -197,6 +191,10 @@ public sealed class DocumentView : TabControl
         editor.ShowLineNumbers = settings.ShowLineNumbers;
         editor.Options.IndentationSize = settings.TabWidth;
         editor.Options.ConvertTabsToSpaces = true;
+        var light = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        editor.Background = new SolidColorBrush(light ? Color.FromRgb(255, 255, 255) : Color.FromRgb(30, 30, 30));
+        editor.Foreground = new SolidColorBrush(light ? Color.FromRgb(30, 30, 30) : Color.FromRgb(212, 212, 212));
+        editor.LineNumbersForeground = new SolidColorBrush(light ? Color.FromRgb(110, 110, 110) : Color.FromRgb(176, 176, 176));
     }
 
     public void ApplyEditorSettings(AppSettings? settings = null)
