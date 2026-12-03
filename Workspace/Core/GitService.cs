@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 
 namespace GitWorkspace.Core;
@@ -24,6 +25,9 @@ public sealed class Commit(string hash, string[] parents, string author, string 
     public string Date { get; } = date;
     public string Subject { get; } = subject;
     public string Refs { get; } = refs;
+    public string DateToolTip => DateTimeOffset.TryParse(Date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
+        ? $"Commit date: {value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)}"
+        : $"Commit date: {Date}";
     public string ShortHash => Hash[..Math.Min(8, Hash.Length)];
     public GraphRow? Graph { get; set; }
     public System.Collections.ObjectModel.ObservableCollection<CommitFile> Files { get; } = [];
@@ -336,7 +340,7 @@ public sealed class GitService(string root)
 
     public async Task<List<Commit>> HistoryAsync(int count, string? path = null, CancellationToken cancellation = default)
     {
-        const string format = "--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%D";
+        const string format = "--format=%H%x00%P%x00%an%x00%cI%x00%s%x00%D";
         var arguments = new List<string> { "log", "--topo-order", "-z", "--encoding=UTF-8", format, $"--max-count={count}" };
         if (path == null) arguments.Add("--all");
         else arguments.Add("--follow");

@@ -167,6 +167,11 @@
               </StackPanel>
               <Grid x:Name="HistoryBody" Grid.Row="1">
                 <DataGrid x:Name="HistoryList" SelectionMode="Extended" SelectionChanged="HistorySelection" PreviewMouseDown="HistoryMouseDown" RowHeight="27">
+                  <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                      <Setter Property="ToolTip" Value="{Binding DateToolTip}"/>
+                    </Style>
+                  </DataGrid.RowStyle>
                   <DataGrid.Columns>
                     <DataGridTemplateColumn Header="Graph" Width="80"><DataGridTemplateColumn.CellTemplate><DataTemplate><local:GraphCell Row="{Binding Graph}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                     <DataGridTextColumn Header="Commit" Binding="{Binding Subject}" Width="*"/>
