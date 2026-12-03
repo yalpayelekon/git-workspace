@@ -147,29 +147,63 @@ public sealed class DocumentView : TabControl
         return Convert.ToHexString(bytes);
     }
 
-    private static TextEditor FileEditor() => new()
+    private static TextEditor FileEditor()
     {
-        Text = "", IsReadOnly = true, ShowLineNumbers = true, FontFamily = new("Consolas"), FontSize = 13,
-        Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)), Foreground = new SolidColorBrush(Color.FromRgb(212, 212, 212)),
-        LineNumbersForeground = new SolidColorBrush(Color.FromRgb(176, 176, 176)),
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        WordWrap = false, Padding = new(8)
-    };
+        var editor = new TextEditor
+        {
+            Text = "",
+            IsReadOnly = true,
+            Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
+            Foreground = new SolidColorBrush(Color.FromRgb(212, 212, 212)),
+            LineNumbersForeground = new SolidColorBrush(Color.FromRgb(176, 176, 176)),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new(8)
+        };
+        ApplyEditorSettings(editor);
+        return editor;
+    }
 
-    public static TextEditor Editor(string text = "") => new()
+    public static TextEditor Editor(string text = "")
     {
-        Text = text.Replace("\r\n", "\n"), IsReadOnly = true, ShowLineNumbers = true, FontFamily = new("Consolas"), FontSize = 13,
-        Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)), Foreground = new SolidColorBrush(Color.FromRgb(212, 212, 212)),
-        LineNumbersForeground = new SolidColorBrush(Color.FromRgb(176, 176, 176)),
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        WordWrap = false, Padding = new(8)
-    };
+        var editor = new TextEditor
+        {
+            Text = text.Replace("\r\n", "\n"),
+            IsReadOnly = true,
+            Background = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
+            Foreground = new SolidColorBrush(Color.FromRgb(212, 212, 212)),
+            LineNumbersForeground = new SolidColorBrush(Color.FromRgb(176, 176, 176)),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new(8)
+        };
+        ApplyEditorSettings(editor);
+        return editor;
+    }
 
     public static TextEditor DiffEditor(string text)
     {
         var editor = Editor(text);
         editor.TextArea.TextView.LineTransformers.Add(new DiffColors());
         return editor;
+    }
+
+    public static void ApplyEditorSettings(TextEditor editor, AppSettings? settings = null)
+    {
+        settings ??= AppSettings.Current;
+        editor.FontFamily = new FontFamily(settings.FontFamily);
+        editor.FontSize = settings.FontSize;
+        editor.WordWrap = settings.WordWrap;
+        editor.ShowLineNumbers = settings.ShowLineNumbers;
+        editor.Options.IndentationSize = settings.TabWidth;
+        editor.Options.ConvertTabsToSpaces = true;
+    }
+
+    public void ApplyEditorSettings(AppSettings? settings = null)
+    {
+        ApplyEditorSettings(file, settings);
+        ApplyEditorSettings(staged, settings);
+        ApplyEditorSettings(unstaged, settings);
     }
 
     private sealed class DiffColors : DocumentColorizingTransformer

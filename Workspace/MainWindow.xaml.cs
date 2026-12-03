@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using GitWorkspace.Core;
 using GitWorkspace.Lsp;
 using GitWorkspace.Terminal;
+using ICSharpCode.AvalonEdit;
 
 namespace GitWorkspace;
 
@@ -62,6 +63,7 @@ public partial class MainWindow : Window
             LoadLayout();
             RecentRepos.Remember(root);
         }
+        AppSettings.Changed += OnAppSettingsChanged;
         git.Log += message => Dispatcher.BeginInvoke(() => { if (!disposed) Log(message); });
         languages.Log += message => Dispatcher.BeginInvoke(() => { if (!disposed) Log(message); });
         languages.ShouldSkipDiskReconcile = absolutePath =>
@@ -1266,6 +1268,28 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnAppSettingsChanged()
+    {
+        if (disposed || closing) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnAppSettingsChanged);
+            return;
+        }
+        ApplyEditorSettingsToOpenDocuments();
+    }
+
+    private void ApplyEditorSettingsToOpenDocuments()
+    {
+        var settings = AppSettings.Current;
+        foreach (TabItem tab in Documents.Items)
+        {
+            if (tab.Content is DocumentView view) view.ApplyEditorSettings(settings);
+            else if (tab.Content is TextEditor editor) DocumentView.ApplyEditorSettings(editor, settings);
+            else if (tab.Content is RevisionDiffView diff) diff.ApplyEditorSettings(settings);
+        }
+    }
+
     private async void OpenRepositoryClick(object sender, RoutedEventArgs e)
     {
         if (closing || disposed) return;
@@ -1535,6 +1559,7 @@ public partial class MainWindow : Window
         }
         if (terminal?.SessionCount > 0 && MessageBox.Show(this, "Close PowerShell sessions and their child processes?", "Close workspace", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         closing = true; lifetime.Cancel(); analysisCancellation?.Cancel();
+        AppSettings.Changed -= OnAppSettingsChanged;
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }
         documentLspDebounce.Clear();
         try

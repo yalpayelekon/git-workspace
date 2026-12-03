@@ -19,6 +19,12 @@ public sealed class RevisionDiffView : Grid
     private bool syncing, hooked;
     private ScrollViewer? beforeScroll, afterScroll;
 
+    public void ApplyEditorSettings(AppSettings? settings = null)
+    {
+        DocumentView.ApplyEditorSettings(Before, settings);
+        DocumentView.ApplyEditorSettings(After, settings);
+    }
+
     public RevisionDiffView(CommitFile file, RevisionDiff diff)
         : this(diff,
             $"{file.OldPath} · {(file.ParentHash == null ? "empty tree" : Short(file.ParentHash))}",
