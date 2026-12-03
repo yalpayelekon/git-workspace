@@ -1291,6 +1291,7 @@ public partial class MainWindow : Window
         }
         ThemeService.ApplyFromSettings();
         ApplyEditorSettingsToOpenDocuments();
+        terminal?.ApplySettings();
         ConfigureAutoFetch();
         if (historyCount < AppSettings.Current.HistoryDepth)
             historyCount = AppSettings.Current.HistoryDepth;

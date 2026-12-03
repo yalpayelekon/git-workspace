@@ -2,6 +2,26 @@
 const sessions = new Map();
 const send = message => window.chrome.webview.postMessage(message);
 let active;
+let terminalOptions = {
+  fontSize: 13,
+  scrollback: 5000,
+  theme: 'dark',
+};
+const darkTheme = { background:'#1e1e1e', foreground:'#e0e0e0', cursor:'#ffffff', selectionBackground:'#264f78', selectionForeground:'#ffffff', black:'#9a9a9a', brightBlack:'#b0b0b0', red:'#f48771', green:'#89d185', yellow:'#dcdcaa', blue:'#75beff', magenta:'#d8a0df', cyan:'#7fd5dc', white:'#e0e0e0', brightRed:'#ffb0a0', brightGreen:'#b5e8a8', brightYellow:'#ffffb0', brightBlue:'#a4d6ff', brightMagenta:'#efbfff', brightCyan:'#b0f0f0', brightWhite:'#ffffff' };
+const lightTheme = { background:'#ffffff', foreground:'#1e1e1e', cursor:'#1e1e1e', selectionBackground:'#cce4f7', selectionForeground:'#1e1e1e', black:'#1e1e1e', brightBlack:'#666666', red:'#c50f1f', green:'#13a10e', yellow:'#c19c00', blue:'#0037da', magenta:'#881798', cyan:'#3a96dd', white:'#cccccc', brightRed:'#e74856', brightGreen:'#16c60c', brightYellow:'#f9f1a5', brightBlue:'#3b78ff', brightMagenta:'#b4009e', brightCyan:'#61d6d6', brightWhite:'#f2f2f2' };
+function currentTheme() { return terminalOptions.theme === 'light' ? lightTheme : darkTheme; }
+function applyOptions(options) {
+  if (!options) return;
+  if (options.fontSize != null) terminalOptions.fontSize = options.fontSize;
+  if (options.scrollback != null) terminalOptions.scrollback = options.scrollback;
+  if (options.theme) terminalOptions.theme = options.theme;
+  for (const session of sessions.values()) {
+    session.terminal.options.fontSize = terminalOptions.fontSize;
+    session.terminal.options.scrollback = terminalOptions.scrollback;
+    session.terminal.options.theme = currentTheme();
+    session.fit.fit();
+  }
+}
 function activate(id) {
   active = id;
   for (const [key, session] of sessions) {
@@ -49,7 +69,9 @@ document.getElementById('save').addEventListener('click', () => {
 new ResizeObserver(fitAll).observe(document.getElementById('terminals'));
 window.chrome.webview.addEventListener('message', event => {
   const m = event.data;
+  if (m.type === 'options') { applyOptions(m); return; }
   if (m.type === 'created') {
+    if (m.options) applyOptions(m.options);
     const element = document.createElement('div'); element.className = 'session';
     document.getElementById('terminals').appendChild(element);
     const button = document.createElement('button'); button.textContent = m.title;
@@ -57,7 +79,7 @@ window.chrome.webview.addEventListener('message', event => {
     close.addEventListener('click', e => { e.stopPropagation(); send({ type:'close', id:m.id }); });
     button.appendChild(close); button.addEventListener('click', () => activate(m.id));
     document.getElementById('sessions').insertBefore(button, document.getElementById('new'));
-    const terminal = new Terminal({ cursorBlink:true, scrollback:5000, fontSize:13, fontFamily:'Consolas, monospace', theme:{ background:'#1e1e1e', foreground:'#e0e0e0', cursor:'#ffffff', selectionBackground:'#264f78', selectionForeground:'#ffffff', black:'#9a9a9a', brightBlack:'#b0b0b0', red:'#f48771', green:'#89d185', yellow:'#dcdcaa', blue:'#75beff', magenta:'#d8a0df', cyan:'#7fd5dc', white:'#e0e0e0', brightRed:'#ffb0a0', brightGreen:'#b5e8a8', brightYellow:'#ffffb0', brightBlue:'#a4d6ff', brightMagenta:'#efbfff', brightCyan:'#b0f0f0', brightWhite:'#ffffff' }, allowProposedApi:false });
+    const terminal = new Terminal({ cursorBlink:true, scrollback:terminalOptions.scrollback, fontSize:terminalOptions.fontSize, fontFamily:'Consolas, monospace', theme:currentTheme(), allowProposedApi:false });
     const fit = new FitAddon.FitAddon(); terminal.loadAddon(fit); terminal.open(element);
     terminal.onData(data => {
       for (let offset = 0; offset < data.length;) {

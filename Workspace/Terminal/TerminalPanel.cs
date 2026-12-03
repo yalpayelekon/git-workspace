@@ -160,9 +160,22 @@ public sealed class TerminalPanel : Grid, IAsyncDisposable
         if (string.IsNullOrEmpty(title) || string.Equals(Path.GetFullPath(cwd), Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
             title = $"PowerShell {id}";
         else title = $"{title} · PowerShell {id}";
-        Send(new { type = "created", id, title });
+        Send(new { type = "created", id, title, options = TerminalOptionsPayload() });
         _ = PumpAsync(id, terminal);
     }
+
+    public void ApplySettings()
+    {
+        if (!ready || lifetime.IsCancellationRequested) return;
+        Send(new { type = "options", fontSize = AppSettings.Current.TerminalFontSize, scrollback = AppSettings.Current.TerminalScrollback, theme = ThemeService.IsLight ? "light" : "dark" });
+    }
+
+    private static object TerminalOptionsPayload() => new
+    {
+        fontSize = AppSettings.Current.TerminalFontSize,
+        scrollback = AppSettings.Current.TerminalScrollback,
+        theme = ThemeService.IsLight ? "light" : "dark",
+    };
 
     private async Task PumpAsync(int id, PseudoTerminal terminal)
     {
