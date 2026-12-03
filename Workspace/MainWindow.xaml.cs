@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private int historyCount, refreshGeneration, historyGeneration, detailGeneration;
     private bool gitBusy, refreshing, closing, disposed, sidebarVisible = true, panelVisible = true, historyCollapsed, changesCollapsed;
     private DispatcherTimer? autoFetchTimer;
+    private string toolPathFingerprint = ToolPathFingerprint(AppSettings.Current);
     private double panelHeight = 240, sidebarWidth = 400;
     private double historyRestoreRatio = 1 / 0.9;
     private readonly WorkspaceProfile profile;
@@ -1295,7 +1296,18 @@ public partial class MainWindow : Window
         ConfigureAutoFetch();
         if (historyCount < AppSettings.Current.HistoryDepth)
             historyCount = AppSettings.Current.HistoryDepth;
+        var fingerprint = ToolPathFingerprint(AppSettings.Current);
+        if (!string.Equals(fingerprint, toolPathFingerprint, StringComparison.Ordinal))
+        {
+            toolPathFingerprint = fingerprint;
+            _ = Guard(() => languages.RestartAsync(lifetime.Token));
+        }
     }
+
+    private static string ToolPathFingerprint(AppSettings settings) => string.Join('\n',
+        settings.GitPath, settings.FlutterPath, settings.DartPath, settings.GoplsPath,
+        settings.PythonLspPath, settings.TypeScriptLspPath, settings.RustAnalyzerPath,
+        settings.CSharpLspPath, settings.PhpLspPath, settings.ClangdPath);
 
     private void ConfigureAutoFetch()
     {

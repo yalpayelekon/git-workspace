@@ -81,7 +81,7 @@ public sealed class GitService(string root)
     }
 
     private Task<CommandResult> RunCoreAsync(IEnumerable<string> arguments, CancellationToken cancellation, int maximum) =>
-        Processes.RunAsync(Processes.Find("git.exe") ?? throw new InvalidOperationException("Install Git for Windows and reopen the app."),
+        Processes.RunAsync(Processes.RequireGit(),
             new[] { "--no-optional-locks", "--literal-pathspecs", "-C", root }.Concat(arguments), root, cancellation, maximum);
 
     public async Task<IReadOnlyList<GitFile>> StatusAsync(CancellationToken cancellation = default) =>

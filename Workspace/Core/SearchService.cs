@@ -39,8 +39,7 @@ public sealed class SearchService(string root)
             catch (ArgumentException ex) { return new([], 0, false, "Invalid regular expression: " + ex.Message); }
         }
 
-        var git = Processes.Find("git.exe")
-            ?? throw new InvalidOperationException("Install Git for Windows and reopen the app.");
+        var git = Processes.RequireGit();
         var args = new List<string>
         {
             "--no-optional-locks",

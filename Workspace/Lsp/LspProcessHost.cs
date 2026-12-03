@@ -230,17 +230,15 @@ public sealed class LspProcessHost : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
     }
 
+    public static string? FindFlutter() =>
+        Processes.Resolve(AppSettings.Current.FlutterPath, "flutter.bat", "flutter")
+        ?? new[] { @"C:\src\flutter\bin\flutter.bat", @"C:\flutter\bin\flutter.bat" }.FirstOrDefault(File.Exists);
+
     public static string? FindDart()
     {
-        var dart = Processes.Find("dart") ?? Processes.Find("dart.exe");
-        if (dart != null) return dart;
-        foreach (var flutter in new[]
-                 {
-                     Processes.Find("flutter"),
-                     Processes.Find("flutter.bat"),
-                     @"C:\src\flutter\bin\flutter.bat",
-                     @"C:\flutter\bin\flutter.bat"
-                 }.Where(f => f != null && File.Exists(f)))
+        var configured = Processes.Resolve(AppSettings.Current.DartPath, "dart.exe", "dart");
+        if (configured != null) return configured;
+        foreach (var flutter in new[] { FindFlutter() }.Where(f => f != null && File.Exists(f)))
         {
             var candidate = Path.Combine(Path.GetDirectoryName(flutter)!, "cache", "dart-sdk", "bin", "dart.exe");
             if (File.Exists(candidate)) return candidate;
@@ -254,11 +252,19 @@ public sealed class LspProcessHost : IAsyncDisposable
         return null;
     }
 
-    public static string? FindGopls() => Processes.Find("gopls") ?? Processes.Find("gopls.exe");
+    public static string? FindGopls() =>
+        Processes.Resolve(AppSettings.Current.GoplsPath, "gopls.exe", "gopls")
+        ?? FindOnPathOrCommonDirs("gopls") ?? FindOnPathOrCommonDirs("gopls.exe");
 
     /// <summary>Resolve a Python language server: basedpyright, pyright, then pylsp.</summary>
     public static (string Executable, string[] Arguments)? FindPythonLanguageServer()
     {
+        var configured = Processes.Resolve(AppSettings.Current.PythonLspPath);
+        if (configured != null)
+        {
+            var name = Path.GetFileNameWithoutExtension(configured).ToLowerInvariant();
+            return name.Contains("pylsp", StringComparison.Ordinal) ? (configured, []) : (configured, ["--stdio"]);
+        }
         foreach (var name in new[] { "basedpyright-langserver", "basedpyright-langserver.exe" })
         {
             var path = FindOnPathOrCommonDirs(name);
@@ -280,6 +286,8 @@ public sealed class LspProcessHost : IAsyncDisposable
     /// <summary>Resolve typescript-language-server (npm global or PATH).</summary>
     public static (string Executable, string[] Arguments)? FindTypeScriptLanguageServer()
     {
+        var configured = Processes.Resolve(AppSettings.Current.TypeScriptLspPath);
+        if (configured != null) return (configured, ["--stdio"]);
         foreach (var name in new[] { "typescript-language-server.cmd", "typescript-language-server", "typescript-language-server.exe" })
         {
             var path = FindOnPathOrCommonDirs(name);
@@ -290,6 +298,8 @@ public sealed class LspProcessHost : IAsyncDisposable
 
     public static string? FindRustAnalyzer()
     {
+        var configured = Processes.Resolve(AppSettings.Current.RustAnalyzerPath, "rust-analyzer.exe", "rust-analyzer");
+        if (configured != null) return configured;
         foreach (var name in new[] { "rust-analyzer", "rust-analyzer.exe" })
         {
             var path = FindOnPathOrCommonDirs(name);
@@ -301,6 +311,12 @@ public sealed class LspProcessHost : IAsyncDisposable
     /// <summary>Resolve csharp-ls, then OmniSharp -lsp.</summary>
     public static (string Executable, string[] Arguments)? FindCSharpLanguageServer()
     {
+        var configured = Processes.Resolve(AppSettings.Current.CSharpLspPath);
+        if (configured != null)
+        {
+            var name = Path.GetFileNameWithoutExtension(configured).ToLowerInvariant();
+            return name.Contains("omnisharp", StringComparison.Ordinal) ? (configured, ["-lsp"]) : (configured, []);
+        }
         foreach (var name in new[] { "csharp-ls", "csharp-ls.exe" })
         {
             var path = FindOnPathOrCommonDirs(name);
@@ -317,6 +333,12 @@ public sealed class LspProcessHost : IAsyncDisposable
     /// <summary>Resolve Intelephense, then phpactor language-server.</summary>
     public static (string Executable, string[] Arguments)? FindPhpLanguageServer()
     {
+        var configured = Processes.Resolve(AppSettings.Current.PhpLspPath);
+        if (configured != null)
+        {
+            var name = Path.GetFileNameWithoutExtension(configured).ToLowerInvariant();
+            return name.Contains("phpactor", StringComparison.Ordinal) ? (configured, ["language-server"]) : (configured, ["--stdio"]);
+        }
         foreach (var name in new[] { "intelephense.cmd", "intelephense", "intelephense.exe" })
         {
             var path = FindOnPathOrCommonDirs(name);
@@ -332,6 +354,8 @@ public sealed class LspProcessHost : IAsyncDisposable
 
     public static string? FindClangd()
     {
+        var configured = Processes.Resolve(AppSettings.Current.ClangdPath, "clangd.exe", "clangd");
+        if (configured != null) return configured;
         foreach (var name in new[] { "clangd", "clangd.exe" })
         {
             var path = FindOnPathOrCommonDirs(name);

@@ -30,6 +30,28 @@ public static class Processes
         return null;
     }
 
+    /// <summary>Prefer a configured path when it exists; otherwise fall back to PATH discovery.</summary>
+    public static string? Resolve(string? configured, params string[] names)
+    {
+        var overridePath = AppSettings.OverrideOrNull(configured ?? "");
+        if (overridePath != null)
+        {
+            if (File.Exists(overridePath)) return overridePath;
+            var foundConfigured = Find(overridePath);
+            if (foundConfigured != null) return foundConfigured;
+        }
+        foreach (var name in names)
+        {
+            var found = Find(name);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    public static string RequireGit() =>
+        Resolve(AppSettings.Current.GitPath, "git.exe", "git")
+        ?? throw new InvalidOperationException("Install Git for Windows and reopen the app, or set Settings → Language servers → Git.");
+
     public static async Task<CommandResult> RunAsync(string executable, IEnumerable<string> arguments, string directory,
         CancellationToken cancellation = default, int maxCharacters = 2 * 1024 * 1024)
     {

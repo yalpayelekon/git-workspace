@@ -11,8 +11,7 @@ public static partial class Diagnostics
 {
     public static async Task<AnalysisResult> DartStackAsync(string root, CancellationToken cancellation)
     {
-        var flutter = Processes.Find("flutter") ?? Processes.Find("flutter.bat")
-            ?? new[] { @"C:\src\flutter\bin\flutter.bat", @"C:\flutter\bin\flutter.bat" }.FirstOrDefault(File.Exists);
+        var flutter = Lsp.LspProcessHost.FindFlutter();
         if (flutter != null) return await FlutterAsync(root, flutter, cancellation);
         return await DartAsync(root, cancellation);
     }
@@ -35,8 +34,8 @@ public static partial class Diagnostics
 
     public static async Task<AnalysisResult> DartAsync(string root, CancellationToken cancellation)
     {
-        var dart = Processes.Find("dart") ?? Processes.Find("dart.exe")
-            ?? throw new FileNotFoundException("Neither Flutter nor the Dart SDK was found on PATH.");
+        var dart = Lsp.LspProcessHost.FindDart()
+            ?? throw new FileNotFoundException("Neither Flutter nor the Dart SDK was found on PATH or in Settings.");
         var result = await Processes.RunAsync(dart, ["analyze", "--format=machine"], root, cancellation, 8 * 1024 * 1024);
         var problems = ParseDartMachine(result.Output + "\n" + result.Error, root);
         var unexpected = result.ExitCode != 0 && problems.Count == 0;
