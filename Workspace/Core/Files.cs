@@ -6,16 +6,30 @@ namespace GitWorkspace.Core;
 public sealed record FilePreview(string Text, bool IsText);
 public static class Files
 {
-    public const int PreviewLimit = 2 * 1024 * 1024;
+    public static int PreviewLimit => Math.Clamp(AppSettings.Current.PreviewLimitBytes, 256 * 1024, 32 * 1024 * 1024);
+
+    public static string PreviewLimitLabel
+    {
+        get
+        {
+            var mb = PreviewLimit / (1024.0 * 1024.0);
+            return mb >= 10 ? $"{mb:0} MB" : $"{mb:0.##} MB";
+        }
+    }
+
+    public static string ExceedsPreviewLimitMessage(string subject) =>
+        $"{subject} exceeds the {PreviewLimitLabel} preview limit.";
+
     public static async Task<FilePreview> ReadAsync(string path)
     {
         try
         {
+            var limit = PreviewLimit;
             // Bound the read itself, including files that grow after the length check.
             await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
                 8192, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (file.Length > PreviewLimit) return new("File exceeds the 2 MB preview limit.", false);
-            var bytes = new byte[PreviewLimit + 1];
+            if (file.Length > limit) return new(ExceedsPreviewLimitMessage("File"), false);
+            var bytes = new byte[limit + 1];
             var length = 0;
             while (length < bytes.Length)
             {
@@ -23,7 +37,7 @@ public static class Files
                 if (read == 0) break;
                 length += read;
             }
-            if (length > PreviewLimit) return new("File exceeds the 2 MB preview limit.", false);
+            if (length > limit) return new(ExceedsPreviewLimitMessage("File"), false);
             Encoding encoding = new UTF8Encoding(false, true);
             var offset = 0;
             if (length >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191) offset = 3;

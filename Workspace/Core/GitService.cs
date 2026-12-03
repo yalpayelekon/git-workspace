@@ -285,7 +285,7 @@ public sealed class GitService(string root)
         {
             var size = await RunAsync(["cat-file", "-s", hash], cancellation);
             if (size.ExitCode != 0 || !long.TryParse(size.Output.Trim(), out var length)) return new("Unable to read Git revision.", false);
-            if (length > Files.PreviewLimit) return new("Revision exceeds the 2 MB preview limit.", false);
+            if (length > Files.PreviewLimit) return new(Files.ExceedsPreviewLimitMessage("Revision"), false);
             var content = await RunAsync(["cat-file", "blob", hash], cancellation);
             if (content.Truncated || content.ExitCode != 0) return new("Unable to preview revision: " + content.Display, false);
             if (content.Output.Contains('\0') || content.Output.Contains('\uFFFD')) return new("Binary or unsupported text encoding: revision preview is unavailable.", false);
@@ -327,7 +327,7 @@ public sealed class GitService(string root)
 
         var patchResult = await DiffAsync(file, staged, cancellation);
         if (patchResult.Truncated)
-            return new(new("Diff exceeds the 2 MB preview limit.", false), new("Diff exceeds the 2 MB preview limit.", false), "");
+            return new(new(Files.ExceedsPreviewLimitMessage("Diff"), false), new(Files.ExceedsPreviewLimitMessage("Diff"), false), "");
         var patch = patchResult.ExitCode == 0 ? patchResult.Output : "";
         if (file.Untracked && !staged && before.IsText && after.IsText)
         {
@@ -405,7 +405,7 @@ public sealed class GitService(string root)
         {
             if (id.All(c => c == '0')) return new("", true);
             var size = (await RunAsync(["cat-file", "-s", id], cancellation)).RequireSuccess();
-            if (!long.TryParse(size.Trim(), out var length) || length > Files.PreviewLimit) return new("Revision exceeds the 2 MB preview limit.", false);
+            if (!long.TryParse(size.Trim(), out var length) || length > Files.PreviewLimit) return new(Files.ExceedsPreviewLimitMessage("Revision"), false);
             var content = await RunAsync(["cat-file", "blob", id], cancellation);
             if (content.Truncated || content.ExitCode != 0) return new("Unable to preview revision: " + content.Display, false);
             if (content.Output.Contains('\0') || content.Output.Contains('\uFFFD')) return new("Binary or unsupported text encoding: revision preview is unavailable.", false);
@@ -421,7 +421,7 @@ public sealed class GitService(string root)
             args.AddRange(["--", file.OldPath]); if (file.Path != file.OldPath) args.Add(file.Path);
             var result = await RunAsync(args, cancellation);
             if (result.Truncated)
-                return new(new("Diff exceeds the 2 MB preview limit.", false), new("Diff exceeds the 2 MB preview limit.", false), "");
+                return new(new(Files.ExceedsPreviewLimitMessage("Diff"), false), new(Files.ExceedsPreviewLimitMessage("Diff"), false), "");
             patch = result.RequireSuccess();
         }
         return new(before, after, patch);

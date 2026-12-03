@@ -34,8 +34,9 @@ public partial class MainWindow : Window
     private IReadOnlyList<GitFile> status = [];
     private TerminalPanel? terminal;
     private string? selectedExplorerFile, historyPath;
-    private int historyCount = 150, refreshGeneration, historyGeneration, detailGeneration;
+    private int historyCount, refreshGeneration, historyGeneration, detailGeneration;
     private bool gitBusy, refreshing, closing, disposed, sidebarVisible = true, panelVisible = true, historyCollapsed, changesCollapsed;
+    private DispatcherTimer? autoFetchTimer;
     private double panelHeight = 240, sidebarWidth = 400;
     private double historyRestoreRatio = 1 / 0.9;
     private readonly WorkspaceProfile profile;
@@ -63,7 +64,9 @@ public partial class MainWindow : Window
             LoadLayout();
             RecentRepos.Remember(root);
         }
+        historyCount = AppSettings.Current.HistoryDepth;
         AppSettings.Changed += OnAppSettingsChanged;
+        ConfigureAutoFetch();
         git.Log += message => Dispatcher.BeginInvoke(() => { if (!disposed) Log(message); });
         languages.Log += message => Dispatcher.BeginInvoke(() => { if (!disposed) Log(message); });
         languages.ShouldSkipDiskReconcile = absolutePath =>
@@ -618,7 +621,8 @@ public partial class MainWindow : Window
         var writeTime = TryGetWriteTimeUtc(absolute);
         var staged = file?.Untracked == true ? "Untracked: stage this file to create a diff." : "No staged changes.";
         var working = file?.Untracked == true ? "Untracked file. See File for its contents." : "No working tree changes.";
-        if (!preview.IsText && preview.Text.Contains("2 MB")) staged = working = "Diff omitted: file exceeds the 2 MB preview limit.";
+        if (!preview.IsText && preview.Text.Contains("preview limit", StringComparison.OrdinalIgnoreCase))
+            staged = working = "Diff omitted: " + Files.ExceedsPreviewLimitMessage("File");
         else if (file != null)
         {
             if (file.Staged) staged = DiffText(await git.DiffAsync(file, true, lifetime.Token));
@@ -1020,8 +1024,17 @@ public partial class MainWindow : Window
             if (selected.Contains(commit.Hash, StringComparer.Ordinal)) HistoryList.SelectedItems.Add(commit);
         HistoryTitle.Text = historyPath == null ? "Commit graph · all local refs" : "File history · " + historyPath;
     }
-    private async void AllHistoryClick(object sender, RoutedEventArgs e) { historyPath = null; historyCount = 150; await Guard(LoadHistoryAsync); }
-    private async void MoreHistoryClick(object sender, RoutedEventArgs e) { historyCount += 150; await Guard(LoadHistoryAsync); }
+    private async void AllHistoryClick(object sender, RoutedEventArgs e)
+    {
+        historyPath = null;
+        historyCount = AppSettings.Current.HistoryDepth;
+        await Guard(LoadHistoryAsync);
+    }
+    private async void MoreHistoryClick(object sender, RoutedEventArgs e)
+    {
+        historyCount += AppSettings.Current.HistoryDepth;
+        await Guard(LoadHistoryAsync);
+    }
     private async void FileHistoryClick(object sender, RoutedEventArgs e)
     {
         var path = selectedExplorerFile ?? documents.FirstOrDefault(d => d.Value.Tab == Documents.SelectedItem).Key;
@@ -1032,7 +1045,7 @@ public partial class MainWindow : Window
     private async Task ShowFileHistoryAsync(string relativePath)
     {
         historyPath = relativePath;
-        historyCount = 150;
+        historyCount = AppSettings.Current.HistoryDepth;
         Sidebar.SelectedIndex = 1;
         await Guard(LoadHistoryAsync);
     }
@@ -1278,6 +1291,38 @@ public partial class MainWindow : Window
         }
         ThemeService.ApplyFromSettings();
         ApplyEditorSettingsToOpenDocuments();
+        ConfigureAutoFetch();
+        if (historyCount < AppSettings.Current.HistoryDepth)
+            historyCount = AppSettings.Current.HistoryDepth;
+    }
+
+    private void ConfigureAutoFetch()
+    {
+        autoFetchTimer?.Stop();
+        var settings = AppSettings.Current;
+        if (!settings.AutoFetch)
+        {
+            autoFetchTimer = null;
+            return;
+        }
+        autoFetchTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMinutes(settings.AutoFetchIntervalMinutes) };
+        autoFetchTimer.Interval = TimeSpan.FromMinutes(settings.AutoFetchIntervalMinutes);
+        autoFetchTimer.Tick -= AutoFetchTick;
+        autoFetchTimer.Tick += AutoFetchTick;
+        autoFetchTimer.Start();
+    }
+
+    private async void AutoFetchTick(object? sender, EventArgs e)
+    {
+        if (disposed || closing || gitBusy || refreshing || !IsLoaded) return;
+        try
+        {
+            await GitActionAsync("Fetch", () => git.RunAsync(["fetch", "--all", "--prune"], lifetime.Token));
+        }
+        catch (Exception ex)
+        {
+            if (!disposed) Log("Auto-fetch failed: " + ex.Message);
+        }
     }
 
     private void ApplyEditorSettingsToOpenDocuments()
@@ -1560,6 +1605,12 @@ public partial class MainWindow : Window
         }
         if (terminal?.SessionCount > 0 && MessageBox.Show(this, "Close PowerShell sessions and their child processes?", "Close workspace", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         closing = true; lifetime.Cancel(); analysisCancellation?.Cancel();
+        if (autoFetchTimer != null)
+        {
+            autoFetchTimer.Stop();
+            autoFetchTimer.Tick -= AutoFetchTick;
+            autoFetchTimer = null;
+        }
         AppSettings.Changed -= OnAppSettingsChanged;
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }
         documentLspDebounce.Clear();
