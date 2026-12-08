@@ -3,9 +3,25 @@ using System.Text;
 
 namespace GitWorkspace.Core;
 
-public sealed record FilePreview(string Text, bool IsText);
+public enum FilePreviewKind
+{
+    Text,
+    Image,
+    Pdf,
+}
+
+public sealed record FilePreview(string Text, bool IsText, FilePreviewKind Kind = FilePreviewKind.Text, string? AbsolutePath = null)
+{
+    public bool IsMedia => Kind is FilePreviewKind.Image or FilePreviewKind.Pdf;
+}
+
 public static class Files
 {
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".ico", ".webp",
+    };
+
     public static int PreviewLimit => Math.Clamp(AppSettings.Current.PreviewLimitBytes, 256 * 1024, 32 * 1024 * 1024);
 
     public static string PreviewLimitLabel
@@ -20,13 +36,30 @@ public static class Files
     public static string ExceedsPreviewLimitMessage(string subject) =>
         $"{subject} exceeds the {PreviewLimitLabel} preview limit.";
 
+    public static FilePreviewKind DetectKind(string path)
+    {
+        var extension = Path.GetExtension(path);
+        if (extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)) return FilePreviewKind.Pdf;
+        if (ImageExtensions.Contains(extension)) return FilePreviewKind.Image;
+        return FilePreviewKind.Text;
+    }
+
     public static async Task<FilePreview> ReadAsync(string path)
     {
         try
         {
+            var absolute = Path.GetFullPath(path);
+            var kind = DetectKind(absolute);
+            if (kind is FilePreviewKind.Image or FilePreviewKind.Pdf)
+            {
+                // Media viewers stream from disk; do not apply the text preview size cap.
+                if (!File.Exists(absolute)) return new("Unable to read file: file not found.", false);
+                return new("", false, kind, absolute);
+            }
+
             var limit = PreviewLimit;
             // Bound the read itself, including files that grow after the length check.
-            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+            await using var file = new FileStream(absolute, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
                 8192, FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (file.Length > limit) return new(ExceedsPreviewLimitMessage("File"), false);
             var bytes = new byte[limit + 1];

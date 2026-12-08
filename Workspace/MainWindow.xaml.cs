@@ -59,11 +59,11 @@ public partial class MainWindow : Window
         LabelSearchField(SearchQuery, SearchQueryLabel);
         LabelSearchField(SearchInclude, SearchIncludeLabel);
         LabelSearchField(SearchExclude, SearchExcludeLabel);
-        LoadSearchOptionsFromSettings();
         HistoryList.IsVisibleChanged += (_, _) => UpdateCommitFilesPanel();
         Title = $"{Path.GetFileName(root)} - {AppInfo.ProductName}";
         if (rememberLayout)
         {
+            LoadSearchOptionsFromSettings();
             LoadLayout();
             RecentRepos.Remember(root);
         }
@@ -624,7 +624,7 @@ public partial class MainWindow : Window
         var writeTime = TryGetWriteTimeUtc(absolute);
         var staged = file?.Untracked == true ? "Untracked: stage this file to create a diff." : "No staged changes.";
         var working = file?.Untracked == true ? "Untracked file. See File for its contents." : "No working tree changes.";
-        if (!preview.IsText && preview.Text.Contains("preview limit", StringComparison.OrdinalIgnoreCase))
+        if (!preview.IsText && !preview.IsMedia && preview.Text.Contains("preview limit", StringComparison.OrdinalIgnoreCase))
             staged = working = "Diff omitted: " + Files.ExceedsPreviewLimitMessage("File");
         else if (file != null)
         {
@@ -811,6 +811,7 @@ public partial class MainWindow : Window
                 debounce.Dispose();
             }
             _ = languages.CloseDocumentAsync(view.RelativePath);
+            view.Dispose();
         }
         Documents.Items.Remove(tab);
     }

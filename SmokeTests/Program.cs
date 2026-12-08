@@ -240,6 +240,17 @@ internal static class Program
         Check(!(await Files.ReadAsync(large)).IsText, "Large preview was not bounded");
         await File.WriteAllBytesAsync(large, [0, 1, 2]); Check(!(await Files.ReadAsync(large)).IsText, "Binary preview was not identified");
         await File.WriteAllTextAsync(large, "UTF-16 örnek", Encoding.Unicode); Check((await Files.ReadAsync(large)).Text == "UTF-16 örnek", "UTF-16 preview failed");
+        // 1x1 PNG
+        var png = Path.Combine(root, "ignored", "pixel.png");
+        await File.WriteAllBytesAsync(png, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        var pngPreview = await Files.ReadAsync(png);
+        Check(pngPreview.Kind == FilePreviewKind.Image && pngPreview.IsMedia && !pngPreview.IsText, "PNG was not opened as image preview");
+        var pdf = Path.Combine(root, "ignored", "large.pdf");
+        var pdfBytes = Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('x', Files.PreviewLimit + 64));
+        await File.WriteAllBytesAsync(pdf, pdfBytes);
+        var pdfPreview = await Files.ReadAsync(pdf);
+        Check(pdfPreview.Kind == FilePreviewKind.Pdf && pdfPreview.IsMedia && !pdfPreview.IsText, "Large PDF was blocked by text preview limit");
+        Check(Files.DetectKind("photo.JPEG") == FilePreviewKind.Image && Files.DetectKind("doc.PDF") == FilePreviewKind.Pdf, "Media extension detection failed");
         var flutter = Diagnostics.ParseFlutter("[warning] Something (with parentheses) (lib/a.dart:12:3)\n[error] Invalid (D:\\repo\\a.dart:2:5)", root);
         Check(flutter.Count == 2 && flutter[0].Line == 12 && flutter[1].Column == 5, "Flutter report locations failed");
         var go = Diagnostics.ParseGo("# p\n{\"p\":{\"printf\":[{\"posn\":\"D:\\\\repo\\\\a.go:15:7\",\"message\":\"brace } in message\"}]}}\nvet: a.go:2:4: syntax error", root);
@@ -1220,19 +1231,29 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
                 $"Search input is missing the visible and accessible label {label}");
             Check(input.SelectionOpacity is > 0 and < 1, $"{label} has an unreadable selection highlight");
         }
-        foreach (var (id, glyph, name) in new[]
+        var matchCase = (ToggleButton)window.FindName("SearchMatchCase");
+        var wholeWord = (ToggleButton)window.FindName("SearchWholeWord");
+        foreach (var (toggle, glyph, name) in new[]
         {
-            ("SearchMatchCase", "Aa", "Match Case"), ("SearchWholeWord", "ab", "Match Whole Word"),
-            ("SearchUseRegex", ".*", "Use Regular Expression"),
+            (matchCase, "Aa", "Match Case"), (wholeWord, "ab", "Match Whole Word"),
+            (regex, ".*", "Use Regular Expression"),
         })
         {
-            var toggle = (ToggleButton)window.FindName(id);
             Check(Equals(toggle.Content, glyph) && UIElementAutomationPeer.CreatePeerForElement(toggle)?.GetName() == name,
                 $"Search toggle is missing the glyph or accessible name for {name}");
             toggle.ApplyTemplate();
             Check(toggle.Template.FindName("Frame", toggle) is Border,
                 $"{name} fell back to a Windows light template");
         }
+
+        // Isolate from any remembered include/exclude/match flags outside this window.
+        matchCase.IsChecked = false;
+        wholeWord.IsChecked = false;
+        regex.IsChecked = false;
+        include.Text = "";
+        exclude.Text = "";
+        query.Text = "";
+        await Until(() => status.Text == "Type to search across the repository." && results.Items.Count == 0);
 
         query.Text = marker;
         await Until(() => status.Text == "3 results in 3 files");
@@ -1249,8 +1270,9 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
         var documents = (TabControl)window.FindName("Documents");
         await Until(() => documents.SelectedItem is TabItem { Content: DocumentView view }
             && view.RelativePath == seed
-            && view.SelectedItem is TabItem { Content: TextEditor editor }
-            && !editor.IsReadOnly && editor.TextArea.Caret.Line == 2);
+            && view.SelectedIndex == 0
+            && view.FileEditorControl is { IsReadOnly: false } editor
+            && editor.TextArea.Caret.Line == 2);
         Check(documents.SelectedItem is TabItem { Content: DocumentView opened }
             && opened.Items.OfType<TabItem>().Skip(1).All(tab => tab.Content is TextEditor diff && diff.IsReadOnly),
             "Staged/working diff tabs must stay read-only");

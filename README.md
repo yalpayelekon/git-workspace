@@ -68,7 +68,8 @@ Use **File → Open Repository…** to switch checkouts while running.
 ## Workflow
 
 - **Explorer** — browse files (including untracked/ignored), edit text in the
-  File tab (Ctrl+S / Ctrl+Shift+R), view staged and working-tree diffs.
+  File tab (Ctrl+S / Ctrl+Shift+R), preview images (PNG/JPEG/GIF/…) and PDFs
+  (no text-preview size cap for media), view staged and working-tree diffs.
 - **Search** — repository-wide `git grep` with case / word / regex and
   include/exclude globs (Ctrl+Shift+F).
 - **Source Control** — stage, commit, pull, push, discard, file history, and

@@ -1,19 +1,30 @@
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Rendering;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using GitWorkspace.Core;
 
 namespace GitWorkspace;
 
-public sealed class DocumentView : TabControl
+public sealed class DocumentView : TabControl, IDisposable
 {
+    private readonly TabItem fileTab;
     private readonly TextEditor file = FileEditor(), staged = Editor(), unstaged = Editor();
+    private readonly Image imageView = new() { Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
+    private readonly ScrollViewer imageScroller;
     private readonly DiagnosticRenderer diagnostics = new();
+    private WebView2? pdfView;
+    private Task? pdfInitialization;
     private bool suppressTextChanged;
+    private bool disposed;
+    private int mediaGeneration;
     private string cleanText = "";
     private string cleanHash = HashText("");
     private DateTime cleanWriteTimeUtc = DateTime.MinValue;
@@ -31,6 +42,14 @@ public sealed class DocumentView : TabControl
     public DocumentView(string path)
     {
         RelativePath = path;
+        imageScroller = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new Grid { Children = { imageView } },
+            Padding = new Thickness(8),
+        };
+        ApplyEditorSettings();
         file.TextArea.TextView.BackgroundRenderers.Add(diagnostics);
         file.TextChanged += (_, _) =>
         {
@@ -44,7 +63,8 @@ public sealed class DocumentView : TabControl
             }
             if (IsDirty) ContentChanged?.Invoke();
         };
-        Items.Add(new TabItem { Header = "File", Content = file });
+        fileTab = new TabItem { Header = "File", Content = file };
+        Items.Add(fileTab);
         Items.Add(new TabItem { Header = "Staged diff", Content = staged });
         Items.Add(new TabItem { Header = "Working tree diff", Content = unstaged });
         staged.TextArea.TextView.LineTransformers.Add(new DiffColors());
@@ -82,6 +102,7 @@ public sealed class DocumentView : TabControl
         suppressTextChanged = true;
         try
         {
+            ShowTextEditor();
             if (!string.Equals(file.Text, normalized, StringComparison.Ordinal))
                 file.Text = normalized;
             cleanText = normalized;
@@ -106,22 +127,118 @@ public sealed class DocumentView : TabControl
 
     private void ApplyFilePreview(FilePreview preview, DateTime writeTimeUtc)
     {
+        cleanWriteTimeUtc = writeTimeUtc == default ? DateTime.MinValue : writeTimeUtc;
+        IsDirty = false;
+        DiskChangedWhileDirty = false;
+        cleanText = "";
+        cleanHash = HashText("");
+
+        if (preview.Kind == FilePreviewKind.Image && !string.IsNullOrEmpty(preview.AbsolutePath))
+        {
+            CanEdit = false;
+            ShowImage(preview.AbsolutePath);
+            return;
+        }
+
+        if (preview.Kind == FilePreviewKind.Pdf && !string.IsNullOrEmpty(preview.AbsolutePath))
+        {
+            CanEdit = false;
+            _ = ShowPdfAsync(preview.AbsolutePath);
+            return;
+        }
+
         var normalized = preview.Text.Replace("\r\n", "\n");
         suppressTextChanged = true;
         try
         {
             CanEdit = preview.IsText;
+            ShowTextEditor();
             file.IsReadOnly = !CanEdit;
             if (!string.Equals(file.Text, normalized, StringComparison.Ordinal))
                 file.Text = normalized;
             cleanText = CanEdit ? normalized : "";
             cleanHash = HashText(cleanText);
-            cleanWriteTimeUtc = writeTimeUtc == default ? DateTime.MinValue : writeTimeUtc;
-            IsDirty = false;
-            DiskChangedWhileDirty = false;
         }
         finally { suppressTextChanged = false; }
         file.TextArea.TextView.InvalidateLayer(KnownLayer.Selection);
+    }
+
+    private void ShowTextEditor()
+    {
+        mediaGeneration++;
+        imageView.Source = null;
+        if (!ReferenceEquals(fileTab.Content, file))
+            fileTab.Content = file;
+    }
+
+    private void ShowImage(string absolutePath)
+    {
+        mediaGeneration++;
+        try
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            bitmap.UriSource = new Uri(absolutePath, UriKind.Absolute);
+            bitmap.EndInit();
+            bitmap.Freeze();
+            imageView.Source = bitmap;
+            fileTab.Content = imageScroller;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException)
+        {
+            ShowTextEditor();
+            CanEdit = false;
+            file.IsReadOnly = true;
+            file.Text = $"Unable to preview image: {ex.Message}";
+        }
+    }
+
+    private async Task ShowPdfAsync(string absolutePath)
+    {
+        var generation = ++mediaGeneration;
+        try
+        {
+            pdfView ??= CreatePdfView();
+            fileTab.Content = pdfView;
+            pdfInitialization ??= InitializePdfViewAsync(pdfView);
+            await pdfInitialization;
+
+            if (disposed || generation != mediaGeneration || pdfView.CoreWebView2 == null) return;
+            pdfView.CoreWebView2.Navigate(new Uri(absolutePath, UriKind.Absolute).AbsoluteUri);
+        }
+        catch (Exception ex)
+        {
+            if (disposed || generation != mediaGeneration) return;
+            ShowTextEditor();
+            CanEdit = false;
+            file.IsReadOnly = true;
+            file.Text = $"Unable to preview PDF: {ex.Message}";
+        }
+    }
+
+    private static async Task InitializePdfViewAsync(WebView2 view)
+    {
+        await view.EnsureCoreWebView2Async();
+        var core = view.CoreWebView2;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.AreDefaultContextMenusEnabled = true;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+    }
+
+    private static WebView2 CreatePdfView()
+    {
+        AppPaths.EnsureRoot();
+        return new WebView2
+        {
+            CreationProperties = new CoreWebView2CreationProperties
+            {
+                UserDataFolder = Path.Combine(AppPaths.RootDirectory, "WebView2-Media"),
+            },
+        };
     }
 
     public void SetDiagnostics(IReadOnlyList<Problem> problems)
@@ -133,6 +250,7 @@ public sealed class DocumentView : TabControl
     public void GoTo(int line, int column)
     {
         SelectedIndex = 0;
+        if (!ReferenceEquals(fileTab.Content, file)) return;
         line = Math.Clamp(line, 1, file.Document.LineCount);
         column = Math.Clamp(column, 1, file.Document.GetLineByNumber(line).Length + 1);
         file.TextArea.Caret.Location = new(line, column);
@@ -140,6 +258,19 @@ public sealed class DocumentView : TabControl
     }
 
     public void Retarget(string path) => RelativePath = path;
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        mediaGeneration++;
+        imageView.Source = null;
+        if (pdfView != null)
+        {
+            pdfView.Dispose();
+            pdfView = null;
+        }
+    }
 
     public static string HashText(string text)
     {
@@ -198,9 +329,12 @@ public sealed class DocumentView : TabControl
 
     public void ApplyEditorSettings(AppSettings? settings = null)
     {
+        settings ??= AppSettings.Current;
         ApplyEditorSettings(file, settings);
         ApplyEditorSettings(staged, settings);
         ApplyEditorSettings(unstaged, settings);
+        var light = string.Equals(settings.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+        imageScroller.Background = new SolidColorBrush(light ? Color.FromRgb(255, 255, 255) : Color.FromRgb(30, 30, 30));
     }
 
     private sealed class DiffColors : DocumentColorizingTransformer
