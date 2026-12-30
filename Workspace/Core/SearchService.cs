@@ -39,13 +39,11 @@ public sealed class SearchService(string root)
             catch (ArgumentException ex) { return new([], 0, false, "Invalid regular expression: " + ex.Message); }
         }
 
-        var git = Processes.RequireGit();
         var args = new List<string>
         {
             "--no-optional-locks",
             "-c", "core.quotepath=false",
             "-c", "color.grep=never",
-            "-C", root,
             "grep", "--color=never", "-n", "-I", "--untracked",
         };
         if (!matchCase) args.Add("-i");
@@ -62,7 +60,7 @@ public sealed class SearchService(string root)
         foreach (var pattern in excludes) args.Add($":(exclude,glob){pattern}");
 
         // Allow larger grep payloads than a single file preview; still bound for UI safety.
-        var command = await Processes.RunAsync(git, args, root, cancellation, maxCharacters: 8 * 1024 * 1024);
+        var command = await Processes.RunGitAsync(args, root, cancellation, maxCharacters: 8 * 1024 * 1024);
         if (command.ExitCode > 1)
         {
             var error = command.Error.Trim();

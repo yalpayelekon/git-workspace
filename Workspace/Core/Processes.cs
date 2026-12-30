@@ -52,6 +52,31 @@ public static class Processes
         Resolve(AppSettings.Current.GitPath, "git.exe", "git")
         ?? throw new InvalidOperationException("Install Git for Windows and reopen the app, or set Settings → Language servers → Git.");
 
+    public static bool TryWslPath(string path, out string distribution, out string linuxPath)
+    {
+        distribution = linuxPath = "";
+        var normalized = path.Replace('\\', '/');
+        if (normalized.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase))
+            normalized = "//" + normalized[8..];
+        var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (!normalized.StartsWith("//", StringComparison.Ordinal) || parts.Length < 2 ||
+            !(parts[0].Equals("wsl.localhost", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("wsl$", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        distribution = parts[1];
+        linuxPath = "/" + string.Join("/", parts.Skip(2));
+        return true;
+    }
+
+    public static Task<CommandResult> RunGitAsync(IEnumerable<string> arguments, string root,
+        CancellationToken cancellation = default, int maxCharacters = 2 * 1024 * 1024)
+    {
+        if (TryWslPath(root, out var distribution, out var linuxPath))
+            return RunAsync(Path.Combine(Environment.SystemDirectory, "wsl.exe"),
+                new[] { "--distribution", distribution, "--cd", linuxPath, "--exec", "git" }.Concat(arguments),
+                Environment.SystemDirectory, cancellation, maxCharacters);
+        return RunAsync(RequireGit(), arguments, root, cancellation, maxCharacters);
+    }
+
     public static async Task<CommandResult> RunAsync(string executable, IEnumerable<string> arguments, string directory,
         CancellationToken cancellation = default, int maxCharacters = 2 * 1024 * 1024)
     {
@@ -64,6 +89,8 @@ public static class Processes
         var args = arguments.ToArray();
         if (Path.GetExtension(executable).ToLowerInvariant() is ".bat" or ".cmd")
         {
+            if (directory.StartsWith(@"\\", StringComparison.Ordinal) || directory.StartsWith("//", StringComparison.Ordinal))
+                throw new InvalidOperationException("Batch tools cannot run in a UNC working directory. Use a Windows checkout or a native executable until WSL language tooling is supported.");
             // cmd.exe has different quoting rules from CommandLineToArgvW. Expand fixed
             // script arguments through environment variables once, inside double quotes.
             start.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";

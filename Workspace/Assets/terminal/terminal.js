@@ -62,7 +62,7 @@ document.getElementById('save').addEventListener('click', () => {
   send({
     type: 'save',
     id: active,
-    title: session.title || `PowerShell ${active}`,
+    title: session.title || `Terminal ${active}`,
     data: bufferText(session.terminal),
   });
 });
@@ -123,7 +123,7 @@ window.chrome.webview.addEventListener('message', event => {
     if (active === m.id && sessions.size) activate(sessions.keys().next().value);
   } else if (m.type === 'exit') {
     const session = sessions.get(m.id);
-    if (session) session.terminal.write('\r\n[PowerShell exited. Use + to start a session.]\r\n');
+    if (session) session.terminal.write('\r\n[Terminal exited. Use + to start a session.]\r\n');
   } else if (m.type === 'fit') fitAll();
 });
 send({ type:'ready' });

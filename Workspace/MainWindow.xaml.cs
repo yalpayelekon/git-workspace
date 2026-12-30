@@ -143,7 +143,7 @@ public partial class MainWindow : Window
         var problems = profile.HasAnyLanguage
             ? "Problems: language servers start for detected stacks (Dart, Go, Python, TypeScript/JS, Rust, C#, PHP, C/C++). Use Restart language servers if a tool was missing at startup; CLI snapshot runs the matching analyzer for each detected stack."
             : "Problems: no supported project markers detected, so language servers and CLI analyze stay off.";
-        return $"{AppInfo.ProductName}\n\nExplorer: browse files and edit text in the File tab (Ctrl+S saves, Ctrl+Shift+R reverts).\nSearch: find text across the repository with case / word / regex and include/exclude globs.\nSource Control: stage, commit, pull, push and inspect history.\n{problems}\nTerminal: open interactive PowerShell sessions.\n\nCtrl+B  sidebar\nCtrl+J  bottom panel\nCtrl+`  terminal\nCtrl+Shift+F  search\nCtrl+Shift+M  problems\nCtrl+S  save file\nCtrl+Shift+R  revert file\nF5  refresh Git\n\nFile → Open Repository… switches checkouts. Language servers start with the window when applicable; terminals still start when opened.";
+        return $"{AppInfo.ProductName}\n\nExplorer: browse files and edit text in the File tab (Ctrl+S saves, Ctrl+Shift+R reverts).\nSearch: find text across the repository with case / word / regex and include/exclude globs.\nSource Control: stage, commit, pull, push and inspect history.\n{problems}\nTerminal: open interactive PowerShell or WSL Bash sessions.\n\nCtrl+B  sidebar\nCtrl+J  bottom panel\nCtrl+`  terminal\nCtrl+Shift+F  search\nCtrl+Shift+M  problems\nCtrl+S  save file\nCtrl+Shift+R  revert file\nF5  refresh Git\n\nFile → Open Repository… switches checkouts. Language servers start with the window when applicable; terminals still start when opened.";
     }
 
     private static string AnalyzeTooltip(WorkspaceProfile profile)
@@ -1073,11 +1073,22 @@ public partial class MainWindow : Window
         if (HistoryList.SelectedItem is Commit commit)
             CopyText(commit.Hash, $"Copied commit hash: {commit.ShortHash}");
     }
+    /// <summary>Optional clipboard sink for isolated UI tests.</summary>
+    public Action<string>? ClipboardWriter { get; set; }
+
     private void CopyText(string text, string statusMessage)
     {
         try
         {
-            Clipboard.SetDataObject(text, true);
+            if (ClipboardWriter is { } writer) writer(text);
+            else
+            {
+                for (var attempt = 0; ; attempt++)
+                {
+                    try { Clipboard.SetDataObject(text, true); break; }
+                    catch (System.Runtime.InteropServices.ExternalException) when (attempt < 4) { Thread.Sleep(50); }
+                }
+            }
             StatusText.Text = statusMessage;
         }
         catch (Exception ex)
@@ -1419,7 +1430,7 @@ public partial class MainWindow : Window
 
         // Ask about terminals first so cancel does not leave document tabs already closed.
         if (terminal?.SessionCount > 0 &&
-            MessageBox.Show(this, "Close PowerShell sessions and open another repository?", "Open Repository", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            MessageBox.Show(this, "Close terminal sessions and open another repository?", "Open Repository", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
             return;
 
         foreach (var document in documents.Values.ToArray())
@@ -1669,7 +1680,7 @@ public partial class MainWindow : Window
             Documents.SelectedItem = document.Tab;
             if (!await TryCloseDocumentTabAsync(document.Tab)) return;
         }
-        if (terminal?.SessionCount > 0 && MessageBox.Show(this, "Close PowerShell sessions and their child processes?", "Close workspace", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (terminal?.SessionCount > 0 && MessageBox.Show(this, "Close terminal sessions and their child processes?", "Close workspace", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         closing = true; lifetime.Cancel(); analysisCancellation?.Cancel();
         DetachWorkspaceListeners();
         foreach (var debounce in documentLspDebounce.Values) { debounce.Cancel(); debounce.Dispose(); }

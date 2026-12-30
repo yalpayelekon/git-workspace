@@ -9,7 +9,7 @@ Built with WPF (.NET 10) — no Electron.
 
 - Windows 10 1809+ or Windows 11
 - .NET 10 Desktop Runtime (SDK for building)
-- Git for Windows
+- Git for Windows for Windows checkouts; WSL checkouts require Git inside the selected distribution
 - Edge WebView2 Runtime
 - Node/npm only for the first build (restores the two xterm packages)
 
@@ -65,6 +65,8 @@ Resolution order:
 
 Use **File → Open Repository…** to switch checkouts while running.
 
+WSL paths (`\\wsl.localhost\<distribution>\...` or `\\wsl$\...`) use that distribution's Git and interactive Bash. Configure Git identity and authentication inside the distribution; the Git path in Settings applies to Windows checkouts. WSL language servers and CLI analyzers currently use Windows tools, which may not support UNC working directories. WSL Git locks are not automatically recovered.
+
 ## Workflow
 
 - **Explorer** — browse files (including untracked/ignored), edit text in the
@@ -80,7 +82,7 @@ Use **File → Open Repository…** to switch checkouts while running.
   `flutter analyze` (or `dart analyze`), `go vet`, `ruff check`, `tsc --noEmit`,
   `cargo check`, `dotnet build`, `phpstan`/`php -l`, and/or `clang-tidy` for
   detected stacks.
-- **Terminal** — interactive PowerShell via ConPTY; WebView2 + xterm.js loads
+- **Terminal** — interactive PowerShell or WSL Bash via ConPTY; WebView2 + xterm.js loads
   on first open.
 
 Use **Settings** (next to File) for editor, appearance, Git, terminal, language
@@ -104,6 +106,8 @@ Or:
 dotnet build Workspace/Workspace.csproj -c Release
 dotnet run --project SmokeTests/SmokeTests.csproj -c Release
 ```
+
+To include WSL integration checks, run `./Test-Workspace.ps1 -WslDistribution Ubuntu`.
 
 Against a multi-stack checkout:
 

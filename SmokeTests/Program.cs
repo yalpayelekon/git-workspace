@@ -88,6 +88,15 @@ internal static class Program
                         Check(!result.Failed, "C/C++ analyzer invocation failed");
                     }
                 }
+                else if (args is ["--wsl", var distribution])
+                {
+                    await WslChecks(distribution);
+                }
+                else if (args is ["--ui"])
+                {
+                    await CoreChecks(root);
+                    await UiChecks(root);
+                }
                 else if (args is ["--git-locks"])
                 {
                     await GitLockChecks(Path.Combine(root, "lock-checks"));
@@ -583,6 +592,80 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
         Console.WriteLine("LSP framing, DiagnosticStore and path helpers passed.");
     }
 
+    private static async Task WslChecks(string distribution)
+    {
+        var name = "gitworkspace test ü-" + Guid.NewGuid().ToString("N");
+        var root = @"\\wsl.localhost\" + distribution + @"\tmp\" + name;
+        Directory.CreateDirectory(root);
+        try
+        {
+            Check(Processes.TryWslPath(root, out var distro, out var linuxPath) && distro == distribution && linuxPath == "/tmp/" + name, "WSL path parsing failed");
+            Check(Processes.TryWslPath(@"\\wsl$\Ubuntu\home\user\some dir", out _, out var spaced) && spaced == "/home/user/some dir", "WSL legacy path parsing failed");
+            Check(Processes.TryWslPath(@"\\?\UNC\wsl.localhost\Ubuntu\home\user", out _, out var extended) && extended == "/home/user", "Extended WSL path parsing failed");
+            (await Processes.RunGitAsync(["init", "-q"], root)).RequireSuccess();
+            await File.WriteAllTextAsync(Path.Combine(root, "sample.txt"), "WSL_SEARCH_MARKER\n");
+            var git = new GitService(root);
+            (await git.RunAsync(["add", "--", "sample.txt"])).RequireSuccess();
+            Check((await git.StatusAsync()).Any(f => f.Path == "sample.txt" && f.Staged), "WSL Git stage or status failed");
+            var lockFile = Path.Combine(root, ".git", "index.lock");
+            await File.WriteAllTextAsync(lockFile, "test lock");
+            File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddMinutes(-2));
+            var blocked = await git.RunAsync(["add", "--", "sample.txt"]);
+            Check(blocked.ExitCode != 0 && blocked.Error.Contains("WSL lock recovery is not automatic", StringComparison.Ordinal) && File.Exists(lockFile),
+                "WSL lock should remain intact and explain recovery");
+            File.Delete(lockFile);
+            try
+            {
+                await Processes.RunAsync("test.cmd", [], root);
+                throw new Exception("Batch tool was accepted for a UNC working directory");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("UNC working directory", StringComparison.Ordinal)) { }
+
+            var search = await new SearchService(root).SearchAsync("WSL_SEARCH_MARKER", false, false, false, "", "");
+            Check(search.Error == null && search.MatchCount == 1, "WSL Git search failed: " + search.Error);
+            var shell = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+            var terminal = new PseudoTerminal(shell, Environment.SystemDirectory, arguments: ["--distribution", distribution, "--cd", linuxPath, "--exec", "bash", "-i"]);
+            var text = new StringBuilder();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var pump = Task.Run(async () => { await foreach (var chunk in terminal.Output.ReadAllAsync(timeout.Token)) lock (text) text.Append(chunk); });
+            try
+            {
+                await terminal.WriteAsync("printf 'WSL_CWD=%s\\n' \"$PWD\"\r");
+                try { await Until(() => { lock (text) return text.ToString().Contains("WSL_CWD=" + linuxPath, StringComparison.Ordinal); }); }
+                catch (TimeoutException) { throw new Exception("WSL terminal output: " + text); }
+            }
+            finally { await terminal.DisposeAsync(); await pump.WaitAsync(TimeSpan.FromSeconds(5)); }
+            var panel = new TerminalPanel(root);
+            var window = new Window { Width = 800, Height = 350, Content = panel };
+            var errors = new List<string>();
+            panel.Error += errors.Add;
+            window.Show();
+            try
+            {
+                await panel.AddSessionAsync();
+                await Until(() => panel.SessionCount > 0 || errors.Count > 0);
+                Check(errors.Count == 0, "WSL terminal panel failed: " + string.Join("; ", errors));
+                var browser = (WebView2)panel.Children[0];
+                var title = await browser.CoreWebView2.ExecuteScriptAsync("sessions.get(active).title");
+                Check(title.Contains("Bash"), "WSL terminal panel title did not say Bash: " + title);
+                await browser.CoreWebView2.ExecuteScriptAsync("sessions.get(active).terminal.input(" + JsonSerializer.Serialize("printf 'PANEL_CWD=%s\\n' \"$PWD\"\r") + ",true)");
+                var timer = Stopwatch.StartNew();
+                string screen;
+                do
+                {
+                    var json = await browser.CoreWebView2.ExecuteScriptAsync("Array.from({length:sessions.get(active).terminal.buffer.active.length},(_,i)=>sessions.get(active).terminal.buffer.active.getLine(i).translateToString()).join('\\n')");
+                    screen = JsonSerializer.Deserialize<string>(json) ?? "";
+                    if (screen.Contains("PANEL_CWD=" + linuxPath, StringComparison.Ordinal)) break;
+                    await Task.Delay(100);
+                } while (timer.Elapsed < TimeSpan.FromSeconds(15));
+                Check(screen.Contains("PANEL_CWD=" + linuxPath, StringComparison.Ordinal), "WSL terminal panel cwd failed: " + screen);
+            }
+            finally { await panel.DisposeAsync(); window.Close(); }
+            Console.WriteLine("WSL Git status, staging, search, Bash terminal and terminal panel passed.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static async Task TerminalChecks(string root)
     {
         var shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -647,6 +730,8 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
             }
             return git.StatusDiffAsync(file, staged, cancellation);
         }, confirmAction: (_, _) => true);
+        string? copiedText = null;
+        window.ClipboardWriter = value => copiedText = value;
         window.Show();
         var sidebar = (TabControl)window.FindName("Sidebar");
         var changes = (DataGrid)window.FindName("ChangesList"); var staged = (DataGrid)window.FindName("StagedList");
@@ -742,10 +827,10 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
             && ExplorerMenu("Git: View File History") != null,
             "Explorer context menu is missing one or more planned actions");
         ExplorerMenu("Copy Path").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Check(string.Equals(System.Windows.Clipboard.GetText(), Path.GetFullPath(menuFile), StringComparison.OrdinalIgnoreCase),
+        Check(string.Equals(copiedText, Path.GetFullPath(menuFile), StringComparison.OrdinalIgnoreCase),
             "Copy Path did not place the absolute explorer path on the clipboard");
         ExplorerMenu("Copy Relative Path").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Check(System.Windows.Clipboard.GetText().Replace('\\', '/') == "explorer-menu.txt",
+        Check(copiedText?.Replace('\\', '/') == "explorer-menu.txt",
             "Copy Relative Path did not place the repo-relative path on the clipboard");
         Click(window, "File history");
         var historyTitle = (TextBlock)window.FindName("HistoryTitle");
@@ -870,8 +955,8 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
         bottom.SelectedItem = window.FindName("TerminalTab");
         await UntilTerminalFocusedAsync(terminalBrowser);
         message.Focus(); Keyboard.Focus(message);
-        setPanel.Invoke(window, [false]);
-        setPanel.Invoke(window, [true]);
+        setPanel.Invoke(window, [false, true]);
+        setPanel.Invoke(window, [true, true]);
         await (Task)ensureTerminal.Invoke(window, null)!;
         await UntilTerminalFocusedAsync(terminalBrowser);
         Check(terminalBrowser.IsKeyboardFocusWithin || terminalBrowser.IsFocused,
@@ -950,10 +1035,10 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
             && StagedMenu("Git: View File History") != null,
             "Staged context menu is missing one or more planned actions");
         StagedMenu("Copy Path").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Check(string.Equals(System.Windows.Clipboard.GetText(), Path.GetFullPath(Path.Combine(root, "ui.txt")), StringComparison.OrdinalIgnoreCase),
+        Check(string.Equals(copiedText, Path.GetFullPath(Path.Combine(root, "ui.txt")), StringComparison.OrdinalIgnoreCase),
             "Staged Copy Path did not place the absolute file path on the clipboard");
         StagedMenu("Copy Relative Path").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Check(System.Windows.Clipboard.GetText().Replace('\\', '/') == "ui.txt",
+        Check(copiedText?.Replace('\\', '/') == "ui.txt",
             "Staged Copy Relative Path did not place the repo-relative path on the clipboard");
         var unstage = StagedMenu("Unstage");
         // Menu opening snapshots the staged selection; clear it and select Changes to mimic focus drift.
@@ -980,7 +1065,7 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
             && ChangesMenu("Git: View File History") != null,
             "Changes context menu is missing one or more planned actions");
         ChangesMenu("Copy Path").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Check(string.Equals(System.Windows.Clipboard.GetText(), Path.GetFullPath(Path.Combine(root, "ui.txt")), StringComparison.OrdinalIgnoreCase),
+        Check(string.Equals(copiedText, Path.GetFullPath(Path.Combine(root, "ui.txt")), StringComparison.OrdinalIgnoreCase),
             "Changes Copy Path did not place the absolute file path on the clipboard");
         var discard = ChangesMenu("Discard");
         discard.Tag = changes.SelectedItems.Cast<GitFile>().ToArray();
@@ -1077,9 +1162,9 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
         var copyDetailMsg = (Button)window.FindName("CopyDetailSubjectButton");
         var copyDetailHash = (Button)window.FindName("CopyDetailHashButton");
         copyDetailMsg.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        Check(Clipboard.GetText() == selectedCommit.Subject, "CopyDetailSubjectButton did not copy commit message");
+        Check(copiedText == selectedCommit.Subject, "CopyDetailSubjectButton did not copy commit message");
         copyDetailHash.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        Check(Clipboard.GetText() == selectedCommit.Hash, "CopyDetailHashButton did not copy commit hash");
+        Check(copiedText == selectedCommit.Hash, "CopyDetailHashButton did not copy commit hash");
         Button? fileButton = null;
         IEnumerable<DependencyObject> Visuals(DependencyObject parent)
         {

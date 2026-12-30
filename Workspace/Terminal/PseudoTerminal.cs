@@ -19,7 +19,7 @@ public sealed class PseudoTerminal : IAsyncDisposable
     public ChannelReader<string> Output => outputQueue.Reader;
     public int ProcessId => process?.Id ?? 0;
 
-    public PseudoTerminal(string shell, string directory, int columns = 100, int rows = 28)
+    public PseudoTerminal(string shell, string directory, int columns = 100, int rows = 28, IReadOnlyList<string>? arguments = null)
     {
         try
         {
@@ -37,7 +37,7 @@ public sealed class PseudoTerminal : IAsyncDisposable
             // Blocking pipe I/O stays off the dispatcher. Both directions have their own queues.
             reader = Task.Run(ReadLoop);
             writer = Task.Run(WriteLoop);
-            StartShell(shell, directory);
+            StartShell(shell, directory, arguments ?? ["-NoLogo"]);
         }
         catch
         {
@@ -49,7 +49,7 @@ public sealed class PseudoTerminal : IAsyncDisposable
         }
     }
 
-    private void StartShell(string shell, string directory)
+    private void StartShell(string shell, string directory, IReadOnlyList<string> arguments)
     {
         IntPtr list = IntPtr.Zero;
         var info = new Native.ProcessInfo();
@@ -66,7 +66,7 @@ public sealed class PseudoTerminal : IAsyncDisposable
             // STARTF_USESTDHANDLES let ConPTY supply its own console streams (terminal#15814).
             startup.Startup.Flags = 0x00000100;
             // Suspended creation lets the job own all descendants before PowerShell can spawn any.
-            if (!Native.CreateProcess(shell, new StringBuilder($"\"{shell}\" -NoLogo"), IntPtr.Zero, IntPtr.Zero, false,
+            if (!Native.CreateProcess(shell, new StringBuilder(string.Join(" ", new[] { shell }.Concat(arguments).Select(QuoteArgument))), IntPtr.Zero, IntPtr.Zero, false,
                 0x00080000 | 0x00000004, IntPtr.Zero, directory, ref startup, out info)) throw Error();
             job = Native.CreateJobObject(IntPtr.Zero, null);
             if (job == IntPtr.Zero) throw Error();
@@ -85,6 +85,10 @@ public sealed class PseudoTerminal : IAsyncDisposable
             if (list != IntPtr.Zero) { Native.DeleteProcThreadAttributeList(list); Marshal.FreeHGlobal(list); }
         }
     }
+
+    // Windows command-line quoting for CreateProcess, including trailing backslashes.
+    private static string QuoteArgument(string value) => value.Length > 0 && !value.Any(c => char.IsWhiteSpace(c) || c == '"') ? value : "\"" + System.Text.RegularExpressions.Regex.Replace(value, @"(\\*)""|(\\+)$", m =>
+        m.Groups[1].Success ? new string('\\', m.Groups[1].Length * 2 + 1) + "\"" : new string('\\', m.Groups[2].Length * 2)) + "\"";
 
     private async Task ReadLoop()
     {

@@ -266,7 +266,7 @@
             </DockPanel>
           </TabItem>
           <TabItem Header="Output" x:Name="OutputTab"><TextBox x:Name="OutputText" IsReadOnly="True" FontFamily="Consolas" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/></TabItem>
-          <TabItem Header="Terminal" x:Name="TerminalTab" PreviewMouseLeftButtonUp="TerminalTabMouseUp"><Grid x:Name="TerminalHost"><TextBlock x:Name="TerminalHint" Text="PowerShell starts when you open this tab." Margin="12"/></Grid></TabItem>
+          <TabItem Header="Terminal" x:Name="TerminalTab" PreviewMouseLeftButtonUp="TerminalTabMouseUp"><Grid x:Name="TerminalHost"><TextBlock x:Name="TerminalHint" Text="A terminal starts when you open this tab." Margin="12"/></Grid></TabItem>
         </TabControl>
       </Grid>
     </Grid>

@@ -58,7 +58,7 @@ public sealed class GitService(string root)
             var writesRepository = args.FirstOrDefault() is "add" or "restore" or "rm" or "reset" or "commit"
                 or "pull" or "push" or "fetch" or "merge" or "checkout" or "switch" or "mv" or "rebase" or "cherry-pick" or "revert";
             string[] lockPaths = [];
-            if (writesRepository)
+            if (writesRepository && !Processes.TryWslPath(root, out _, out _))
             {
                 var paths = await RunCoreAsync(new[] { "rev-parse", "--path-format=absolute" }
                     .Concat(GitLockRecovery.GitPaths.SelectMany(path => new[] { "--git-path", path })), cancellation, maximum);
@@ -69,8 +69,11 @@ public sealed class GitService(string root)
             }
 
             var result = await RunCoreAsync(args, cancellation, maximum);
+            if (writesRepository && Processes.TryWslPath(root, out _, out _) && result.ExitCode != 0 &&
+                result.Error.Contains(".lock", StringComparison.Ordinal) && result.Error.Contains("File exists", StringComparison.OrdinalIgnoreCase))
+                return result with { Error = result.Error + "\nWSL lock recovery is not automatic. Check for active Git processes in the distribution before inspecting the lock." };
             // Retry only a lock collision. Authentication, conflicts and hook failures need their own resolution.
-            if (writesRepository && result.ExitCode != 0 && result.Error.Contains(".lock", StringComparison.Ordinal)
+            if (writesRepository && lockPaths.Length > 0 && result.ExitCode != 0 && result.Error.Contains(".lock", StringComparison.Ordinal)
                 && result.Error.Contains("File exists", StringComparison.OrdinalIgnoreCase))
             {
                 Log?.Invoke("Git lock collision detected; checking before one retry.");
@@ -84,8 +87,8 @@ public sealed class GitService(string root)
     }
 
     private Task<CommandResult> RunCoreAsync(IEnumerable<string> arguments, CancellationToken cancellation, int maximum) =>
-        Processes.RunAsync(Processes.RequireGit(),
-            new[] { "--no-optional-locks", "--literal-pathspecs", "-C", root }.Concat(arguments), root, cancellation, maximum);
+        Processes.RunGitAsync(
+            new[] { "--no-optional-locks", "--literal-pathspecs" }.Concat(arguments), root, cancellation, maximum);
 
     public async Task<IReadOnlyList<GitFile>> StatusAsync(CancellationToken cancellation = default) =>
         ParseStatus((await RunAsync(["status", "--porcelain=v1", "-z", "--untracked-files=all"], cancellation, 16 * 1024 * 1024)).RequireSuccess());

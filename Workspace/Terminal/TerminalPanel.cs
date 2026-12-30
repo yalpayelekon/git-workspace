@@ -151,15 +151,18 @@ public sealed class TerminalPanel : Grid, IAsyncDisposable
         }
         var cwd = Directory.Exists(workingDirectory) ? workingDirectory! : root;
         var id = ++nextSession;
-        // Prefer a user-installed pwsh; Windows PowerShell remains available on supported Windows.
-        var shell = Processes.Find("pwsh.exe") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-        var terminal = await Task.Run(() => new PseudoTerminal(shell, cwd));
+        var isWsl = Processes.TryWslPath(cwd, out var distribution, out var linuxPath);
+        var shell = isWsl ? Path.Combine(Environment.SystemDirectory, "wsl.exe") :
+            Processes.Find("pwsh.exe") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        string[] arguments = isWsl ? ["--distribution", distribution, "--cd", linuxPath, "--exec", "bash", "-i"] : ["-NoLogo"];
+        var terminal = await Task.Run(() => new PseudoTerminal(shell, isWsl ? Environment.SystemDirectory : cwd, arguments: arguments));
         if (lifetime.IsCancellationRequested) { await terminal.DisposeAsync(); return; }
         sessions.Add(id, terminal);
         var title = Path.GetFileName(cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var shellName = isWsl ? "Bash" : "PowerShell";
         if (string.IsNullOrEmpty(title) || string.Equals(Path.GetFullPath(cwd), Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
-            title = $"PowerShell {id}";
-        else title = $"{title} · PowerShell {id}";
+            title = $"{shellName} {id}";
+        else title = $"{title} \u00b7 {shellName} {id}";
         Send(new { type = "created", id, title, options = TerminalOptionsPayload() });
         _ = PumpAsync(id, terminal);
     }
