@@ -71,7 +71,14 @@ public sealed class GitService(string root)
             var result = await RunCoreAsync(args, cancellation, maximum);
             if (writesRepository && Processes.TryWslPath(root, out _, out _) && result.ExitCode != 0 &&
                 result.Error.Contains(".lock", StringComparison.Ordinal) && result.Error.Contains("File exists", StringComparison.OrdinalIgnoreCase))
-                return result with { Error = result.Error + "\nWSL lock recovery is not automatic. Check for active Git processes in the distribution before inspecting the lock." };
+            {
+                var paths = await RunCoreAsync(new[] { "rev-parse", "--path-format=absolute" }
+                    .Concat(GitLockRecovery.GitPaths.SelectMany(path => new[] { "--git-path", path })), cancellation, maximum);
+                if (paths.ExitCode != 0 || paths.Truncated) return result;
+                var blocked = await WslGitLockRecovery.PrepareAsync(root, paths.Output, message => Log?.Invoke(message), cancellation);
+                if (blocked != null) return result with { Error = result.Error + "\n" + blocked };
+                return await RunCoreAsync(args, cancellation, maximum);
+            }
             // Retry only a lock collision. Authentication, conflicts and hook failures need their own resolution.
             if (writesRepository && lockPaths.Length > 0 && result.ExitCode != 0 && result.Error.Contains(".lock", StringComparison.Ordinal)
                 && result.Error.Contains("File exists", StringComparison.OrdinalIgnoreCase))

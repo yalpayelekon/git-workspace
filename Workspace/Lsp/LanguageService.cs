@@ -48,10 +48,21 @@ public sealed class LanguageService : IAsyncDisposable
         Status = "Starting language servers...";
         Changed?.Invoke();
         var errors = new List<string>();
+        var isWsl = Processes.TryWslPath(root, out var distribution, out var linuxRoot);
+        async Task<string?> FindWslAsync(string? configured, params string[] candidates)
+        {
+            // Windows settings remain usable for Windows projects. A Linux absolute
+            // path is an explicit WSL override, including paths on mounted drives.
+            var selected = configured?.StartsWith('/') == true ? configured : "-";
+            var args = new[] { "--distribution", distribution, "--cd", linuxRoot, "--exec", "bash", "--noprofile", "--norc", "-ic", WslShell.Discover, "bash", selected }.Concat(candidates);
+            var result = await Processes.RunAsync(Path.Combine(Environment.SystemDirectory, "wsl.exe"), args, Environment.SystemDirectory, cancellation).ConfigureAwait(false);
+            if (result.ExitCode == 2) Log?.Invoke(result.Error.Trim());
+            return result.ExitCode == 0 && !result.Truncated ? result.Output.Trim() : null;
+        }
 
         if (profile.HasDart)
         {
-            var dartExe = LspProcessHost.FindDart();
+            var dartExe = isWsl ? await FindWslAsync(AppSettings.Current.DartPath, "dart").ConfigureAwait(false) : LspProcessHost.FindDart();
             if (dartExe != null)
             {
                 dart = new LspProcessHost("Dart", dartExe, ["language-server", "--protocol=lsp"], root, Store);
@@ -64,7 +75,7 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasGo)
         {
-            var gopls = LspProcessHost.FindGopls();
+            var gopls = isWsl ? await FindWslAsync(AppSettings.Current.GoplsPath, "gopls").ConfigureAwait(false) : LspProcessHost.FindGopls();
             if (gopls != null)
             {
                 var goRoot = profile.GoModuleDirectory ?? root;
@@ -78,7 +89,8 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasPython)
         {
-            var server = LspProcessHost.FindPythonLanguageServer();
+            var name = isWsl ? await FindWslAsync(AppSettings.Current.PythonLspPath, "basedpyright-langserver", "pyright-langserver", "pylsp").ConfigureAwait(false) : null;
+            (string Executable, string[] Arguments)? server = isWsl ? name == null ? null : (name, Path.GetFileName(name) == "pylsp" ? [] : ["--stdio"]) : LspProcessHost.FindPythonLanguageServer();
             if (server != null)
             {
                 python = new LspProcessHost("Python", server.Value.Executable, server.Value.Arguments, root, Store);
@@ -91,7 +103,8 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasTypeScript)
         {
-            var server = LspProcessHost.FindTypeScriptLanguageServer();
+            var name = isWsl ? await FindWslAsync(AppSettings.Current.TypeScriptLspPath, "typescript-language-server").ConfigureAwait(false) : null;
+            (string Executable, string[] Arguments)? server = isWsl ? name == null ? null : (name, ["--stdio"]) : LspProcessHost.FindTypeScriptLanguageServer();
             if (server != null)
             {
                 typescript = new LspProcessHost("TypeScript", server.Value.Executable, server.Value.Arguments, root, Store);
@@ -104,7 +117,7 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasRust)
         {
-            var analyzer = LspProcessHost.FindRustAnalyzer();
+            var analyzer = isWsl ? await FindWslAsync(AppSettings.Current.RustAnalyzerPath, "rust-analyzer").ConfigureAwait(false) : LspProcessHost.FindRustAnalyzer();
             if (analyzer != null)
             {
                 rust = new LspProcessHost("Rust", analyzer, [], root, Store);
@@ -117,7 +130,8 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasCSharp)
         {
-            var server = LspProcessHost.FindCSharpLanguageServer();
+            var name = isWsl ? await FindWslAsync(AppSettings.Current.CSharpLspPath, "csharp-ls", "OmniSharp", "omnisharp").ConfigureAwait(false) : null;
+            (string Executable, string[] Arguments)? server = isWsl ? name == null ? null : (name, Path.GetFileName(name).Equals("omnisharp", StringComparison.OrdinalIgnoreCase) ? ["-lsp"] : []) : LspProcessHost.FindCSharpLanguageServer();
             if (server != null)
             {
                 csharp = new LspProcessHost("C#", server.Value.Executable, server.Value.Arguments, root, Store);
@@ -130,7 +144,8 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasPhp)
         {
-            var server = LspProcessHost.FindPhpLanguageServer();
+            var name = isWsl ? await FindWslAsync(AppSettings.Current.PhpLspPath, "intelephense", "phpactor").ConfigureAwait(false) : null;
+            (string Executable, string[] Arguments)? server = isWsl ? name == null ? null : (name, Path.GetFileName(name) == "phpactor" ? ["language-server"] : ["--stdio"]) : LspProcessHost.FindPhpLanguageServer();
             if (server != null)
             {
                 php = new LspProcessHost("PHP", server.Value.Executable, server.Value.Arguments, root, Store);
@@ -143,7 +158,7 @@ public sealed class LanguageService : IAsyncDisposable
 
         if (profile.HasCpp)
         {
-            var clangd = LspProcessHost.FindClangd();
+            var clangd = isWsl ? await FindWslAsync(AppSettings.Current.ClangdPath, "clangd").ConfigureAwait(false) : LspProcessHost.FindClangd();
             if (clangd != null)
             {
                 cpp = new LspProcessHost("C/C++", clangd, [], root, Store);

@@ -36,9 +36,10 @@ public sealed class LspProcessHost : IAsyncDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (resetRestartBudget) restarted = false;
         await StopAsync().ConfigureAwait(false);
-        var start = new ProcessStartInfo(executable)
+        var isWsl = Processes.TryWslPath(workingDirectory, out var distribution, out var linuxDirectory);
+        var start = new ProcessStartInfo(isWsl ? Path.Combine(Environment.SystemDirectory, "wsl.exe") : executable)
         {
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = isWsl ? Environment.SystemDirectory : workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
@@ -47,12 +48,15 @@ public sealed class LspProcessHost : IAsyncDisposable
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        if (isWsl)
+            foreach (var argument in new[] { "--distribution", distribution, "--cd", linuxDirectory, "--exec", "bash", "--noprofile", "--norc", "-ic", WslShell.Launch, "bash", executable })
+                start.ArgumentList.Add(argument);
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         process = new Process { StartInfo = start, EnableRaisingEvents = true };
         if (!process.Start()) throw new IOException($"Unable to start {source} language server ({Path.GetFileName(executable)}).");
         _ = DrainErrorsAsync(process.StandardError);
         var connection = new JsonRpcConnection(process.StandardOutput.BaseStream, process.StandardInput.BaseStream);
-        client = new LspClient(connection, source, root);
+        client = new LspClient(connection, source, root, isWsl ? distribution : null);
         client.Log += message => Log?.Invoke(message);
         client.Faulted += ex =>
         {
@@ -139,7 +143,10 @@ public sealed class LspProcessHost : IAsyncDisposable
     private void ApplyDiagnostics(System.Text.Json.Nodes.JsonObject parameters)
     {
         var uri = parameters["uri"]?.GetValue<string>();
-        if (uri == null || LspPaths.UriToPath(uri) is not { } path) return;
+        if (uri == null) return;
+        var path = Processes.TryWslPath(workingDirectory, out var distribution, out _)
+            ? LspPaths.WslUriToPath(uri, distribution, workingDirectory) : LspPaths.UriToPath(uri);
+        if (path == null) return;
         var diagnostics = parameters["diagnostics"]?.AsArray() ?? [];
         var problems = new List<Problem>();
         foreach (var item in diagnostics)
@@ -195,17 +202,17 @@ public sealed class LspProcessHost : IAsyncDisposable
         versions.Clear();
         Store.ClearSource(source);
         var active = process;
-        if (client != null)
+        var activeClient = Interlocked.Exchange(ref client, null);
+        if (activeClient != null)
         {
             try
             {
-                var shutdown = client.ShutdownAsync();
+                var shutdown = activeClient.ShutdownAsync();
                 var completed = await Task.WhenAny(shutdown, Task.Delay(1500)).ConfigureAwait(false);
                 if (completed != shutdown) Log?.Invoke($"{source}: shutdown timed out; killing process");
             }
             catch (Exception) { }
-            await client.DisposeAsync().ConfigureAwait(false);
-            client = null;
+            await activeClient.DisposeAsync().ConfigureAwait(false);
         }
         if (active != null)
         {

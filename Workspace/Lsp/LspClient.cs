@@ -11,6 +11,10 @@ public sealed class LspClient : IAsyncDisposable
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonNode?>> pending = new();
     private readonly string source;
     private readonly string rootUri;
+    private readonly Func<string, string> pathToUri;
+    private readonly string rootPath;
+    private readonly string rootName;
+    private readonly bool isWsl;
     private int nextId;
     private bool disposed;
 
@@ -18,11 +22,15 @@ public sealed class LspClient : IAsyncDisposable
     public event Action<string>? Log;
     public event Action<Exception>? Faulted;
 
-    public LspClient(JsonRpcConnection connection, string source, string root)
+    public LspClient(JsonRpcConnection connection, string source, string root, string? distribution = null)
     {
         this.connection = connection;
         this.source = source;
-        rootUri = LspPaths.PathToUri(root);
+        isWsl = distribution != null;
+        pathToUri = distribution == null ? LspPaths.PathToUri : path => LspPaths.WslPathToUri(path, distribution);
+        rootUri = pathToUri(root);
+        rootName = Path.GetFileName(root.TrimEnd('\\', '/'));
+        rootPath = distribution != null && Processes.TryWslPath(root, out _, out var linuxRoot) ? linuxRoot : root;
         connection.Message += OnMessage;
         connection.Faulted += ex => Faulted?.Invoke(ex);
     }
@@ -36,10 +44,10 @@ public sealed class LspClient : IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var result = await RequestAsync("initialize", new JsonObject
         {
-            ["processId"] = Environment.ProcessId,
+            ["processId"] = isWsl ? null : Environment.ProcessId,
             ["clientInfo"] = new JsonObject { ["name"] = AppInfo.ProductName, ["version"] = "1.0" },
             ["rootUri"] = rootUri,
-            ["rootPath"] = root,
+            ["rootPath"] = rootPath,
             ["capabilities"] = new JsonObject
             {
                 ["textDocument"] = new JsonObject
@@ -71,7 +79,7 @@ public sealed class LspClient : IAsyncDisposable
             },
             ["workspaceFolders"] = new JsonArray
             {
-                new JsonObject { ["uri"] = rootUri, ["name"] = Path.GetFileName(root.TrimEnd('\\', '/')) }
+                new JsonObject { ["uri"] = rootUri, ["name"] = rootName }
             },
             ["initializationOptions"] = new JsonObject()
         }, timeout.Token).ConfigureAwait(false);
@@ -111,7 +119,7 @@ public sealed class LspClient : IAsyncDisposable
         {
             ["textDocument"] = new JsonObject
             {
-                ["uri"] = LspPaths.PathToUri(path),
+                ["uri"] = pathToUri(path),
                 ["languageId"] = languageId,
                 ["version"] = version,
                 ["text"] = text
@@ -121,7 +129,7 @@ public sealed class LspClient : IAsyncDisposable
     public Task DidCloseAsync(string path) =>
         NotifyAsync("textDocument/didClose", new JsonObject
         {
-            ["textDocument"] = new JsonObject { ["uri"] = LspPaths.PathToUri(path) }
+            ["textDocument"] = new JsonObject { ["uri"] = pathToUri(path) }
         });
 
     public Task DidChangeAsync(string path, string text, int version) =>
@@ -129,7 +137,7 @@ public sealed class LspClient : IAsyncDisposable
         {
             ["textDocument"] = new JsonObject
             {
-                ["uri"] = LspPaths.PathToUri(path),
+                ["uri"] = pathToUri(path),
                 ["version"] = version
             },
             ["contentChanges"] = new JsonArray
@@ -141,7 +149,7 @@ public sealed class LspClient : IAsyncDisposable
     public Task DidSaveAsync(string path, string text) =>
         NotifyAsync("textDocument/didSave", new JsonObject
         {
-            ["textDocument"] = new JsonObject { ["uri"] = LspPaths.PathToUri(path) },
+            ["textDocument"] = new JsonObject { ["uri"] = pathToUri(path) },
             ["text"] = text
         });
 
@@ -150,7 +158,7 @@ public sealed class LspClient : IAsyncDisposable
         {
             ["changes"] = new JsonArray(changes.Select(change => (JsonNode)new JsonObject
             {
-                ["uri"] = LspPaths.PathToUri(change.Path),
+                ["uri"] = pathToUri(change.Path),
                 ["type"] = change.Type
             }).ToArray())
         });
@@ -215,7 +223,7 @@ public sealed class LspClient : IAsyncDisposable
                 new JsonObject
                 {
                     ["uri"] = rootUri,
-                    ["name"] = Path.GetFileName(UriToLocalName(rootUri))
+                    ["name"] = rootName
                 }
             },
             "client/registerCapability" => null,
@@ -246,6 +254,4 @@ public sealed class LspClient : IAsyncDisposable
         await connection.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static string UriToLocalName(string uri) =>
-        LspPaths.UriToPath(uri) is { } path ? path : uri;
 }

@@ -90,7 +90,7 @@ public static class Processes
         if (Path.GetExtension(executable).ToLowerInvariant() is ".bat" or ".cmd")
         {
             if (directory.StartsWith(@"\\", StringComparison.Ordinal) || directory.StartsWith("//", StringComparison.Ordinal))
-                throw new InvalidOperationException("Batch tools cannot run in a UNC working directory. Use a Windows checkout or a native executable until WSL language tooling is supported.");
+                throw new InvalidOperationException("Batch tools cannot run in a UNC working directory. Use a Windows checkout or a native executable for CLI snapshots.");
             // cmd.exe has different quoting rules from CommandLineToArgvW. Expand fixed
             // script arguments through environment variables once, inside double quotes.
             start.FileName = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";

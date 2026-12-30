@@ -10,7 +10,7 @@ $sourceChanged = $false
 if (Test-Path -LiteralPath $stamp) {
     $builtAt = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
     $sources = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Workspace') -Recurse -File |
-        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules|vendor)[\\/]' -and $_.Extension -in @('.cs', '.xaml', '.csproj', '.html', '.js', '.css', '.json') }
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules|vendor)[\\/]' -and $_.Extension -in @('.cs', '.xaml', '.csproj', '.html', '.js', '.css', '.json', '.py') }
     $sourceChanged = @($sources | Where-Object { $_.LastWriteTimeUtc -gt $builtAt }).Count -gt 0
 }
 if ($Build -or $sourceChanged -or -not (Test-Path -LiteralPath $stamp) -or -not (Test-Path -LiteralPath $exe)) {

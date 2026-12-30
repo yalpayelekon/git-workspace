@@ -88,6 +88,14 @@ internal static class Program
                         Check(!result.Failed, "C/C++ analyzer invocation failed");
                     }
                 }
+                else if (args is ["--wsl-mounted", var mountedDistribution])
+                {
+                    await WslMountedChecks(mountedDistribution);
+                }
+                else if (args is ["--wsl-dart", var dartDistribution])
+                {
+                    await WslDartChecks(dartDistribution);
+                }
                 else if (args is ["--wsl", var distribution])
                 {
                     await WslChecks(distribution);
@@ -592,6 +600,77 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
         Console.WriteLine("LSP framing, DiagnosticStore and path helpers passed.");
     }
 
+    private static async Task WslMountedChecks(string distribution)
+    {
+        var windowsRoot = Path.Combine(Path.GetTempPath(), "gitworkspace-wsl-ntfs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(windowsRoot);
+        try
+        {
+            var wsl = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+            var converted = await Processes.RunAsync(wsl, ["--distribution", distribution, "--exec", "wslpath", "-a", windowsRoot], Environment.SystemDirectory);
+            var linuxRoot = converted.RequireSuccess().Trim();
+            var root = @"\\wsl.localhost\" + distribution + linuxRoot.Replace('/', '\\');
+            (await Processes.RunGitAsync(["init", "-q"], root)).RequireSuccess();
+            await File.WriteAllTextAsync(Path.Combine(windowsRoot, "sample.txt"), "mounted fixture\n");
+            var git = new GitService(root);
+            var logs = new List<string>();
+            git.Log += logs.Add;
+            (await git.RunAsync(["add", "--", "sample.txt"])).RequireSuccess();
+            var lockFile = Path.Combine(windowsRoot, ".git", "index.lock");
+            await File.WriteAllTextAsync(lockFile, "mounted lock");
+            File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddMinutes(-2));
+            using (var holder = new FileStream(lockFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var blocked = await git.RunAsync(["add", "--", "sample.txt"]);
+                Check(blocked.ExitCode != 0 && File.Exists(lockFile), "Open NTFS lock was not protected: " + blocked.Display);
+            }
+            var recovered = await git.RunAsync(["add", "--", "sample.txt"]);
+            Check(recovered.ExitCode == 0 && !File.Exists(lockFile), "NTFS WSL lock recovery failed: " + recovered.Display);
+            foreach (var message in logs.Where(line => line.Contains("; backup: ", StringComparison.Ordinal)))
+            {
+                var linuxBackup = message[(message.LastIndexOf("; backup: ", StringComparison.Ordinal) + "; backup: ".Length)..];
+                Check(linuxBackup.Contains("/.local/state/GitWorkspace/recovered-git-locks/index.lock.", StringComparison.Ordinal) && linuxBackup.EndsWith(".bak", StringComparison.Ordinal), "Unexpected WSL backup path: " + linuxBackup);
+                var backupFile = @"\\wsl.localhost\" + distribution + linuxBackup.Replace('/', '\\');
+                Check(File.ReadAllText(backupFile) == "mounted lock", "Initial WSL NTFS backup mismatch");
+                File.Delete(backupFile);
+            }
+            var entry = logs.Single(line => line.Contains("Recovered abandoned Git lock", StringComparison.Ordinal));
+            var backup = entry[(entry.LastIndexOf("Backup: ", StringComparison.Ordinal) + "Backup: ".Length)..];
+            var backupRoot = Path.GetFullPath(AppPaths.GitLockRecoveryDirectory) + Path.DirectorySeparatorChar;
+            Check(Path.GetFullPath(backup).StartsWith(backupRoot, StringComparison.OrdinalIgnoreCase) && File.ReadAllText(backup) == "mounted lock", "NTFS WSL backup is missing");
+            File.Delete(backup);
+            Console.WriteLine("WSL NTFS open-lock protection, recovery and backup passed.");
+        }
+        finally
+        {
+            foreach (var file in Directory.EnumerateFiles(windowsRoot, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(windowsRoot, recursive: true);
+        }
+    }
+
+    private static async Task WslDartChecks(string distribution)
+    {
+        var root = @"\\wsl.localhost\" + distribution + @"\tmp\gitworkspace-dart-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "pubspec.yaml"), "name: workspace_wsl_test\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n");
+            var file = Path.Combine(root, "main.dart");
+            await File.WriteAllTextAsync(file, "void main() { int n = 'text'; print(n); }\n");
+            await using var language = new LanguageService(root);
+            var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            language.Log += messages.Enqueue;
+            await language.StartAsync();
+            Check(language.Status == "Live", "Real WSL Dart server failed: " + language.Status + " " + string.Join("; ", messages));
+            await language.OpenDocumentAsync(file);
+            var timer = Stopwatch.StartNew();
+            while (!language.Store.ForFile(file).Any() && timer.Elapsed < TimeSpan.FromSeconds(60)) await Task.Delay(100);
+            Check(language.Store.ForFile(file).Any(), "Real WSL Dart server produced no diagnostic: " + string.Join("; ", messages));
+            Console.WriteLine("Real WSL Dart server discovery, launch and diagnostics passed.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static async Task WslChecks(string distribution)
     {
         var name = "gitworkspace test ü-" + Guid.NewGuid().ToString("N");
@@ -602,18 +681,132 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
             Check(Processes.TryWslPath(root, out var distro, out var linuxPath) && distro == distribution && linuxPath == "/tmp/" + name, "WSL path parsing failed");
             Check(Processes.TryWslPath(@"\\wsl$\Ubuntu\home\user\some dir", out _, out var spaced) && spaced == "/home/user/some dir", "WSL legacy path parsing failed");
             Check(Processes.TryWslPath(@"\\?\UNC\wsl.localhost\Ubuntu\home\user", out _, out var extended) && extended == "/home/user", "Extended WSL path parsing failed");
+            var shellType = typeof(LspProcessHost).Assembly.GetType("GitWorkspace.Lsp.WslShell")!;
+            var discoveryScript = (string)shellType.GetField("Discover", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            var testHome = Path.Combine(root, "test home");
+            var testBin = Path.Combine(testHome, "nvm", "bin");
+            Directory.CreateDirectory(testBin);
+            await File.WriteAllTextAsync(Path.Combine(testHome, ".bashrc"), "echo STARTUP_NOISE\nexport PATH=\"$HOME/nvm/bin:$PATH\"\n");
+            await File.WriteAllTextAsync(Path.Combine(testBin, "test-language-server"), "#!/bin/sh\nexit 0\n");
+            var setupWsl = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+            (await Processes.RunAsync(setupWsl, ["--distribution", distribution, "--cd", linuxPath, "--exec", "chmod", "+x", "test home/nvm/bin/test-language-server"], Environment.SystemDirectory)).RequireSuccess();
+            async Task<CommandResult> Discover(params string[] names) => await Processes.RunAsync(setupWsl,
+                new[] { "--distribution", distribution, "--cd", linuxPath, "--exec", "env", "HOME=" + linuxPath + "/test home", "PATH=/mnt/c/Windows/System32:/usr/bin:/bin", "bash", "--noprofile", "--norc", "-ic", discoveryScript, "bash", "-" }.Concat(names), Environment.SystemDirectory);
+            var nvmServer = await Discover("test-language-server");
+            Check(nvmServer.ExitCode == 0 && nvmServer.Output.Trim() == linuxPath + "/test home/nvm/bin/test-language-server", "WSL Bash PATH discovery or protocol isolation failed: " + nvmServer.Display);
+            var windowsServer = await Discover("cmd.exe");
+            Check(windowsServer.ExitCode != 0 && string.IsNullOrWhiteSpace(windowsServer.Output), "Windows executable leaked into WSL server discovery: " + windowsServer.Display);
             (await Processes.RunGitAsync(["init", "-q"], root)).RequireSuccess();
             await File.WriteAllTextAsync(Path.Combine(root, "sample.txt"), "WSL_SEARCH_MARKER\n");
             var git = new GitService(root);
             (await git.RunAsync(["add", "--", "sample.txt"])).RequireSuccess();
             Check((await git.StatusAsync()).Any(f => f.Path == "sample.txt" && f.Staged), "WSL Git stage or status failed");
             var lockFile = Path.Combine(root, ".git", "index.lock");
+            var wslExe = Path.Combine(Environment.SystemDirectory, "wsl.exe");
+            var uidResult = await Processes.RunAsync(wslExe, ["--distribution", distribution, "--exec", "id", "-u"], Environment.SystemDirectory);
+            var uid = uidResult.RequireSuccess().Trim();
+            using var resource = typeof(GitService).Assembly.GetManifestResourceStream("GitWorkspace.Assets.wsl-lock-recovery.py")!;
+            using var resourceReader = new StreamReader(resource);
+            var helperScript = await resourceReader.ReadToEndAsync();
+            var helperArgs = new[] { "--distribution", distribution, "--user", "root", "--cd", "/", "--exec", "python3", "-I", "-c", helperScript, uid, linuxPath + "/backup" }
+                .Concat(new[] { "index.lock", "HEAD.lock", "packed-refs.lock", "shallow.lock", "config.lock", "FETCH_HEAD.lock", "ORIG_HEAD.lock", "refs" }
+                    .Select(name => linuxPath + "/.git/" + name)).ToArray();
+            async Task<CommandResult> RunLockHelper() => await Processes.RunAsync(wslExe, helperArgs, Environment.SystemDirectory);
+            await File.WriteAllTextAsync(lockFile, "test lock");
+            var recent = await RunLockHelper();
+            Check(recent.ExitCode != 0 && recent.Error.Contains("recently", StringComparison.Ordinal) && File.Exists(lockFile), "Recent WSL lock was not protected: " + recent.Display);
+            File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddMinutes(-2));
+            var holderStart = new ProcessStartInfo(wslExe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var argument in new[] { "--distribution", distribution, "--exec", "python3", "-c",
+                "import sys,time; f=open(sys.argv[1]); print('READY',flush=True); time.sleep(30)", linuxPath + "/.git/index.lock" }) holderStart.ArgumentList.Add(argument);
+            using (var holder = Process.Start(holderStart) ?? throw new Exception("Could not start WSL lock holder"))
+            {
+                try
+                {
+                    Check(await holder.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) == "READY", "WSL lock holder did not start");
+                    var held = await RunLockHelper();
+                    Check(held.ExitCode != 0 && held.Error.Contains("open in WSL process", StringComparison.Ordinal) && File.Exists(lockFile), "Open WSL lock was not protected: " + held.Display);
+                }
+                finally
+                {
+                    if (!holder.HasExited) holder.Kill(entireProcessTree: true);
+                    await holder.WaitForExitAsync();
+                }
+            }
+            using (var windowsHolder = new FileStream(lockFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var held = await RunLockHelper();
+                Check(held.ExitCode != 0 && held.Error.Contains("open in WSL process", StringComparison.Ordinal) && File.Exists(lockFile), "Windows handle to WSL lock was not protected: " + held.Display);
+            }
+            var activeStart = new ProcessStartInfo(wslExe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var argument in new[] { "--distribution", distribution, "--cd", linuxPath, "--exec", "timeout", "5", "git", "-c", "alias.pause=!sleep 4", "pause" }) activeStart.ArgumentList.Add(argument);
+            using (var active = Process.Start(activeStart) ?? throw new Exception("Could not start WSL Git process"))
+            {
+                await Task.Delay(500);
+                try
+                {
+                    var guarded = await RunLockHelper();
+                    Check(guarded.ExitCode != 0 && guarded.Error.Contains("Git process is active", StringComparison.Ordinal) && File.Exists(lockFile), "Active WSL Git was not protected: " + guarded.Display);
+                }
+                finally { await active.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
+            }
+            var recovered = await RunLockHelper();
+            Check(recovered.ExitCode == 0 && !File.Exists(lockFile), "WSL lock recovery failed: " + recovered.Display);
+            Check(Directory.GetFiles(Path.Combine(root, "backup")).Any(file => File.ReadAllText(file) == "test lock"), "WSL lock backup is missing");
+            (await Processes.RunAsync(wslExe, ["--distribution", distribution, "--cd", linuxPath, "--exec", "ln", "-s", "../sample.txt", ".git/index.lock"], Environment.SystemDirectory)).RequireSuccess();
+            var linkedLock = await RunLockHelper();
+            Check(linkedLock.ExitCode != 0 && linkedLock.Error.Contains("Cannot safely open lock", StringComparison.Ordinal), "WSL symlink lock was not protected: " + linkedLock.Display);
+            (await Processes.RunAsync(wslExe, ["--distribution", distribution, "--cd", linuxPath, "--exec", "rm", "--", ".git/index.lock"], Environment.SystemDirectory)).RequireSuccess();
             await File.WriteAllTextAsync(lockFile, "test lock");
             File.SetLastWriteTimeUtc(lockFile, DateTime.UtcNow.AddMinutes(-2));
-            var blocked = await git.RunAsync(["add", "--", "sample.txt"]);
-            Check(blocked.ExitCode != 0 && blocked.Error.Contains("WSL lock recovery is not automatic", StringComparison.Ordinal) && File.Exists(lockFile),
-                "WSL lock should remain intact and explain recovery");
-            File.Delete(lockFile);
+            var recoveryLogs = new List<string>();
+            git.Log += recoveryLogs.Add;
+            var productionRecovery = await git.RunAsync(["add", "--", "sample.txt"]);
+            if (productionRecovery.ExitCode != 0)
+            {
+                Check(File.Exists(lockFile) && productionRecovery.Error.Contains("Git process", StringComparison.Ordinal) && productionRecovery.Error.Contains("still running", StringComparison.Ordinal), "WSL lock was not safely blocked: " + productionRecovery.Display);
+                Console.WriteLine("WSL end-to-end recovery blocked by another active Windows Git process.");
+                File.Delete(lockFile);
+            }
+            else
+            {
+                Check(!File.Exists(lockFile), "WSL lock remained after successful recovery");
+                var log = recoveryLogs.Single(line => line.Contains("; backup: ", StringComparison.Ordinal));
+                var linuxBackup = log[(log.LastIndexOf("; backup: ", StringComparison.Ordinal) + "; backup: ".Length)..];
+                Check(linuxBackup.Contains("/.local/state/GitWorkspace/recovered-git-locks/index.lock.", StringComparison.Ordinal) && linuxBackup.EndsWith(".bak", StringComparison.Ordinal), "Unexpected WSL recovery backup path: " + linuxBackup);
+                var backupPath = @"\\wsl.localhost\" + distribution + linuxBackup.Replace('/', '\\');
+                Check(File.ReadAllText(backupPath) == "test lock", "Production WSL recovery backup mismatch");
+                File.Delete(backupPath);
+            }
+            (await Processes.RunGitAsync(["-c", "user.name=WSL Test", "-c", "user.email=wsl-test@example.invalid", "commit", "-qm", "fixture"], root)).RequireSuccess();
+            var linkedLinux = linuxPath + "/linked worktree";
+            (await Processes.RunGitAsync(["worktree", "add", "--detach", linkedLinux], root)).RequireSuccess();
+            var linkedRoot = Path.Combine(root, "linked worktree");
+            var linkedPathResult = await Processes.RunGitAsync(["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], linkedRoot);
+            var linkedLockLinux = linkedPathResult.RequireSuccess().Trim();
+            Check(linkedLockLinux.Contains("/.git/worktrees/", StringComparison.Ordinal), "Linked worktree lock path not detected: " + linkedLockLinux);
+            var linkedLockWindows = @"\\wsl.localhost\" + distribution + linkedLockLinux.Replace('/', '\\');
+            await File.WriteAllTextAsync(linkedLockWindows, "linked test lock");
+            File.SetLastWriteTimeUtc(linkedLockWindows, DateTime.UtcNow.AddMinutes(-2));
+            var linkedGit = new GitService(linkedRoot);
+            var linkedLogs = new List<string>();
+            linkedGit.Log += linkedLogs.Add;
+            var linkedRecovery = await linkedGit.RunAsync(["add", "--", "sample.txt"]);
+            if (linkedRecovery.ExitCode != 0)
+            {
+                Check(File.Exists(linkedLockWindows) && linkedRecovery.Error.Contains("still running", StringComparison.Ordinal), "Linked WSL worktree recovery failed: " + linkedRecovery.Display);
+                File.Delete(linkedLockWindows);
+            }
+            else
+            {
+                Check(!File.Exists(linkedLockWindows), "Linked WSL worktree lock remained");
+                var entry = linkedLogs.Single(line => line.Contains("; backup: ", StringComparison.Ordinal));
+                var linuxBackup = entry[(entry.LastIndexOf("; backup: ", StringComparison.Ordinal) + "; backup: ".Length)..];
+                Check(linuxBackup.Contains("/.local/state/GitWorkspace/recovered-git-locks/index.lock.", StringComparison.Ordinal) && linuxBackup.EndsWith(".bak", StringComparison.Ordinal), "Unexpected linked recovery backup path: " + linuxBackup);
+                var backupPath = @"\\wsl.localhost\" + distribution + linuxBackup.Replace('/', '\\');
+                Check(File.ReadAllText(backupPath) == "linked test lock", "Linked worktree backup mismatch");
+                File.Delete(backupPath);
+            }
             try
             {
                 await Processes.RunAsync("test.cmd", [], root);
@@ -623,6 +816,77 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
 
             var search = await new SearchService(root).SearchAsync("WSL_SEARCH_MARKER", false, false, false, "", "");
             Check(search.Error == null && search.MatchCount == 1, "WSL Git search failed: " + search.Error);
+            var document = Path.Combine(root, "kaynak ü.py");
+            await File.WriteAllTextAsync(document, "print(1)\n");
+            var documentUri = LspPaths.WslPathToUri(document, distribution);
+            Check(documentUri.StartsWith("file:///tmp/", StringComparison.Ordinal) && documentUri.Contains("%C3%BC"), "WSL LSP URI encoding failed: " + documentUri);
+            Check(string.Equals(LspPaths.WslUriToPath(documentUri, distribution), document, StringComparison.OrdinalIgnoreCase), "WSL LSP URI round trip failed");
+            var legacy = document.Replace(@"\\wsl.localhost\", @"\\wsl$\", StringComparison.OrdinalIgnoreCase);
+            Check(string.Equals(LspPaths.WslUriToPath(documentUri, distribution, legacy), legacy, StringComparison.OrdinalIgnoreCase), "WSL legacy LSP URI round trip failed");
+            var serverCode = """
+import json, sys, urllib.parse, os
+inp, out = sys.stdin.buffer, sys.stdout.buffer
+def send(msg):
+    data = json.dumps(msg).encode()
+    out.write(b'Content-Length: %d\r\n\r\n' % len(data) + data)
+    out.flush()
+while True:
+    headers = {}
+    while True:
+        line = inp.readline()
+        if not line: sys.exit(0)
+        if line == b'\r\n': break
+        k, v = line.decode().split(':', 1); headers[k.lower()] = v.strip()
+    msg = json.loads(inp.read(int(headers['content-length'])))
+    method = msg.get('method')
+    if method == 'initialize':
+        params = msg['params']
+        assert params['processId'] is None and params['rootPath'] == os.getcwd()
+        assert params['rootUri'] == 'file://' + urllib.parse.quote(os.getcwd())
+        send({'jsonrpc':'2.0','id':msg['id'],'result':{'capabilities':{}}})
+    elif method == 'initialized':
+        send({'jsonrpc':'2.0','id':42,'method':'workspace/workspaceFolders','params':{}})
+    elif msg.get('id') == 42 and 'result' in msg:
+        assert msg['result'][0]['name'] == os.path.basename(os.getcwd())
+        send({'jsonrpc':'2.0','method':'window/logMessage','params':{'type':3,'message':'WSL_FOLDERS_OK'}})
+    elif method == 'textDocument/didOpen':
+        uri = msg['params']['textDocument']['uri']
+        assert uri.startswith('file:///tmp/') and '%C3%BC' in uri
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'diagnostics':[{'range':{'start':{'line':1,'character':2},'end':{'line':1,'character':3}},'message':'WSL diagnostic','severity':1}]}})
+    elif method == 'textDocument/didChange':
+        uri = msg['params']['textDocument']['uri']
+        assert uri.startswith('file:///tmp/') and msg['params']['contentChanges'][0]['text'] == 'changed'
+        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':uri,'diagnostics':[{'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':1}},'message':'WSL changed','severity':1}]}})
+    elif method == 'shutdown': send({'jsonrpc':'2.0','id':msg['id'],'result':None})
+    elif method == 'exit': break
+""";
+            await File.WriteAllTextAsync(Path.Combine(root, "fake-lsp.py"), serverCode);
+            var store = new DiagnosticStore();
+            await using (var host = new LspProcessHost("WSL test", "/usr/bin/python3", ["fake-lsp.py"], root, store))
+            {
+                var hostLog = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                host.Log += hostLog.Enqueue;
+                try { await host.StartAsync(root); }
+                catch (Exception ex) { throw new Exception("WSL test LSP failed: " + string.Join("; ", hostLog), ex); }
+                await host.OpenDocumentAsync(document, "print(1)\n", "python");
+                await Until(() => store.ForFile(document).Any(p => p.Message == "WSL diagnostic" && p.Line == 2 && p.Column == 3));
+                await host.ChangeDocumentAsync(document, "changed", "python");
+                await Until(() => store.ForFile(document).Any(p => p.Message == "WSL changed"));
+                await Until(() => hostLog.Any(line => line.Contains("WSL_FOLDERS_OK", StringComparison.Ordinal)));
+            }
+            var serverDirectory = Path.Combine(root, ".venv", "bin");
+            Directory.CreateDirectory(serverDirectory);
+            await File.WriteAllTextAsync(Path.Combine(serverDirectory, "pylsp"), "#!/usr/bin/python3\n" + serverCode);
+            (await Processes.RunAsync(Path.Combine(Environment.SystemDirectory, "wsl.exe"),
+                ["--distribution", distribution, "--cd", linuxPath, "--exec", "chmod", "+x", ".venv/bin/pylsp"], Environment.SystemDirectory)).RequireSuccess();
+            await File.WriteAllTextAsync(Path.Combine(root, "requirements.txt"), "");
+            await using (var language = new LanguageService(root))
+            {
+                await language.StartAsync();
+                Check(language.Status == "Live", "WSL language service failed: " + language.Status);
+                await language.OpenDocumentAsync(document);
+                await Until(() => language.Store.ForFile(document).Any(p => p.Message == "WSL diagnostic"));
+            }
             var shell = Path.Combine(Environment.SystemDirectory, "wsl.exe");
             var terminal = new PseudoTerminal(shell, Environment.SystemDirectory, arguments: ["--distribution", distribution, "--cd", linuxPath, "--exec", "bash", "-i"]);
             var text = new StringBuilder();
@@ -661,7 +925,7 @@ C:\Program Files\dotnet\sdk\10.0.100\Sdks\Microsoft.NET.Sdk\targets\Microsoft.Pa
                 Check(screen.Contains("PANEL_CWD=" + linuxPath, StringComparison.Ordinal), "WSL terminal panel cwd failed: " + screen);
             }
             finally { await panel.DisposeAsync(); window.Close(); }
-            Console.WriteLine("WSL Git status, staging, search, Bash terminal and terminal panel passed.");
+            Console.WriteLine("WSL Git, search, LSP diagnostics, Bash terminal and terminal panel passed.");
         }
         finally { Directory.Delete(root, recursive: true); }
     }

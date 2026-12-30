@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using GitWorkspace.Core;
 
 namespace GitWorkspace.Lsp;
 
@@ -28,6 +29,29 @@ public static class LspPaths
             local[2] == ':')
             local = local[1..];
         return Path.GetFullPath(local);
+    }
+
+    public static string WslPathToUri(string path, string distribution)
+    {
+        if (!Processes.TryWslPath(path, out var actual, out var linuxPath) ||
+            !actual.Equals(distribution, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The document is outside the WSL distribution.", nameof(path));
+        return "file://" + string.Join("/", linuxPath.Split('/').Select(Uri.EscapeDataString));
+    }
+
+    public static string? WslUriToPath(string uri, string distribution, string? workspacePath = null)
+    {
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || parsed.Scheme != Uri.UriSchemeFile ||
+            !string.IsNullOrEmpty(parsed.Host) || !parsed.AbsolutePath.StartsWith('/')) return null;
+        var linux = Uri.UnescapeDataString(parsed.AbsolutePath);
+        if (linux.Contains('\\') || linux.Contains('\0')) return null;
+        var segments = linux.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(part => part is "." or "..")) return null;
+        var normalized = workspacePath?.Replace('\\', '/') ?? "";
+        var prefix = normalized.StartsWith("//?/UNC/wsl$/", StringComparison.OrdinalIgnoreCase) ? @"\\?\UNC\wsl$\" :
+            normalized.StartsWith("//?/UNC/wsl.localhost/", StringComparison.OrdinalIgnoreCase) ? @"\\?\UNC\wsl.localhost\" :
+            normalized.StartsWith("//wsl$/", StringComparison.OrdinalIgnoreCase) ? @"\\wsl$\" : @"\\wsl.localhost\";
+        return prefix + distribution + "\\" + string.Join("\\", segments);
     }
 
     public static string? LanguageId(string path) => Path.GetExtension(path).ToLowerInvariant() switch

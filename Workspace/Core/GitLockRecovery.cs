@@ -63,7 +63,14 @@ internal static class GitLockRecovery
         }
     }
 
-    private static string? Recover(string path, Action<string> log, CancellationToken cancellation)
+    internal static async Task<string?> PrepareSingleAsync(string path, Action<string> log, Func<string?> additionalCheck, CancellationToken cancellation)
+    {
+        try { return await Task.Run(() => Recover(path, log, cancellation, additionalCheck), cancellation); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or Win32Exception)
+        { return "Lock recovery could not verify safe access. " + ex.Message; }
+    }
+
+    private static string? Recover(string path, Action<string> log, CancellationToken cancellation, Func<string?>? additionalCheck = null)
     {
         // DELETE access and exclusive sharing keep the same file protected through backup and deletion.
         // A Git commit may close its lock handle while an editor is open, so an OS handle check alone is insufficient.
@@ -80,6 +87,8 @@ internal static class GitLockRecovery
             return $"Lock '{path}' was modified recently.";
         var active = ActiveGitProcess();
         if (active != null) return active;
+        var extra = additionalCheck?.Invoke();
+        if (extra != null) return extra;
         cancellation.ThrowIfCancellationRequested();
 
         var backupDirectory = AppPaths.GitLockRecoveryDirectory;
@@ -92,13 +101,16 @@ internal static class GitLockRecovery
             destination.Flush(flushToDisk: true);
         }
         cancellation.ThrowIfCancellationRequested();
+        extra = additionalCheck?.Invoke();
+        if (extra != null) return extra;
+        cancellation.ThrowIfCancellationRequested();
         byte delete = 1;
         if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, 1)) throw new Win32Exception(Marshal.GetLastWin32Error());
         log($"Recovered abandoned Git lock '{path}'. Backup: {backup}");
         return null;
     }
 
-    private static string? ActiveGitProcess()
+    internal static string? ActiveGitProcess()
     {
         object? locator = null, services = null, results = null;
         try
